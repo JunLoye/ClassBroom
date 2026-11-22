@@ -1,4 +1,4 @@
-Neutralino.init();
+﻿Neutralino.init();
 window.addEventListener('contextmenu', e => e.preventDefault());
 
 const WINDOW_PARAMS = new URLSearchParams(window.location.search);
@@ -189,25 +189,6 @@ const SecretVault = {
         return { alg: 'AES-GCM', iv: this.toBase64(iv), data: this.toBase64(cipher) };
     },
 
-    /** 定位后端 exe，托盘宿主与加密助手都在同一目录。 */
-    resolveBackendFile(name) {
-        const cwd = typeof window.NL_CWD === 'string' ? window.NL_CWD : '';
-        const resources = typeof window.NL_PATH === 'string' ? window.NL_PATH : '';
-        const documentRoot = String(APP_CONFIG?.documentRoot || '/www/').replace(/^\/+|\/+$/g, '');
-        const bases = [resources, cwd].filter(Boolean);
-        const candidates = [];
-        const push = (base, segments) => {
-            const separator = base.includes('\\') ? '\\' : '/';
-            candidates.push([base.replace(/[\\/]+$/, ''), ...segments].join(separator));
-        };
-        for (const base of bases) push(base, [name]);
-        for (const base of bases) {
-            push(base, ['backend', name]);
-            if (documentRoot) push(base, [documentRoot, 'backend', name]);
-        }
-        return candidates.find((candidate) => candidate.length > 0) || null;
-    },
-
     resolveBackendPath() {
         if (this.backendPath) return this.backendPath;
         const candidates = [];
@@ -358,12 +339,6 @@ const SecretVault = {
             if (!providerConfig.jwtConfig || typeof providerConfig.jwtConfig !== 'object') providerConfig.jwtConfig = {};
             await sealField(providerConfig.jwtConfig, 'privateKey', `jwt:${provider}:privateKey`);
         }
-        const settingsLock = clone.settingsLock;
-        if (settingsLock?.pinVerifier && typeof settingsLock.pinVerifier === 'object' && !settingsLock.pinVerifier.alg) {
-            const sealedVerifier = await this.encryptText(JSON.stringify(settingsLock.pinVerifier));
-            if (!sealedVerifier) throw new Error('设置 PIN 无法安全保存');
-            settingsLock.pinVerifier = sealedVerifier;
-        }
         return clone;
     },
 
@@ -397,15 +372,6 @@ const SecretVault = {
             if (!providerConfig.jwtConfig || typeof providerConfig.jwtConfig !== 'object') providerConfig.jwtConfig = {};
             await restore(providerConfig.jwtConfig, 'privateKey', `jwt:${provider}:privateKey`, true);
         }
-        const settingsLock = clone.settingsLock;
-        if (settingsLock?.pinVerifier?.alg) {
-            const plain = await this.decryptText(settingsLock.pinVerifier);
-            try {
-                settingsLock.pinVerifier = plain ? JSON.parse(plain) : null;
-            } catch (error) {
-                settingsLock.pinVerifier = null;
-            }
-        }
         return clone;
     }
 };
@@ -417,6 +383,15 @@ const Logger = {
     queue: Promise.resolve(),
     sessionId: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     maxLogBytes: 2 * 1024 * 1024,
+    levels: { DEBUG: 10, INFO: 20, WARN: 30, ERROR: 40 },
+    minLevel: 'WARN',
+    setMinLevel(level) {
+        const next = String(level || '').toUpperCase();
+        if (this.levels[next]) this.minLevel = next;
+    },
+    shouldLog(level) {
+        return (this.levels[level] || 0) >= (this.levels[this.minLevel] || 0);
+    },
     async init() {
         try {
             this.logPath = await Neutralino.filesystem.getJoinedPath(window.NL_DATAPATH, 'classbroom.log');
@@ -454,6 +429,7 @@ const Logger = {
         return JSON.parse(JSON.stringify(value, (key, item) => sensitiveKeys.test(key) ? '[REDACTED]' : item));
     },
     async write(level, message, context = {}, error = null) {
+        if (!this.shouldLog(level)) return;
         const timestamp = new Date().toISOString();
         const record = {
             timestamp,
@@ -486,7 +462,9 @@ const Logger = {
         const startedAt = performance.now();
         try {
             const result = await operation();
-            await this.info(`${action}完成`, { ...context, action, durationMs: Math.round(performance.now() - startedAt) });
+            if (this.shouldLog('INFO')) {
+                await this.info(`${action}完成`, { ...context, action, durationMs: Math.round(performance.now() - startedAt) });
+            }
             return result;
         } catch (error) {
             await this.error(`${action}失败`, { ...context, action, durationMs: Math.round(performance.now() - startedAt) }, error);
@@ -506,19 +484,6 @@ window.addEventListener('unhandledrejection', (event) => {
 });
 
 const Store = {
-    runtimeDirectory: null,
-    async getRuntimeDirectory() {
-        if (this.runtimeDirectory) return this.runtimeDirectory;
-        let base = '';
-        try {
-            base = await Neutralino.filesystem.getJoinedPath(window.NL_DATAPATH, 'runtime');
-            await Neutralino.filesystem.createDirectory(base);
-        } catch (error) {
-            base = '';
-        }
-        this.runtimeDirectory = base;
-        return base;
-    },
     async getConfigPath() {
         try {
             return await Neutralino.filesystem.getJoinedPath(window.NL_DATAPATH, 'config.json');
@@ -562,6 +527,13 @@ const Store = {
             AppData = { weather: { jwtConfig: {} }, courses: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] } };
         }
     },
+    async getDownloadDir() {
+        const path = await Neutralino.filesystem.getJoinedPath(window.NL_DATAPATH, 'downloads');
+        try {
+            await Neutralino.filesystem.createDirectory(path);
+        } catch (error) { }
+        return path;
+    },
     async saveToRegistry(data) {
         const sealed = await SecretVault.sealConfig(data);
         const serialized = JSON.stringify(sealed, null, 2);
@@ -585,211 +557,125 @@ const Store = {
     }
 };
 
-/** 托盘进程由 C++ 全权管理，JS 只负责拉起进程并同步状态。 */
+
 const TrayHost = {
-    execPath: null,
-    spawnPromise: null,
-    pipeName: null,
-    statePath: null,
-    stateName: null,
-    watchdogTimer: null,
-    notifyTmpPath: null,
-    notifyTimer: null,
-    notifyDraining: false,
-    pid: 0,
-    lastState: null,
-    async resolveExecutable() {
-        if (this.execPath) return this.execPath;
-        const candidates = ['classbroom-tray.exe', 'classbroom-crypto.exe']
-            .map((name) => SecretVault.resolveBackendFile(name))
-            .filter(Boolean);
-        for (const candidate of candidates) {
+    bound: false,
+    applying: false,
+    pendingVisible: null,
+    pendingForce: false,
+    lastSignature: null,
+    menuItems: [
+        { id: 'refresh', text: '刷新' },
+        { id: 'settings', text: '设置' },
+        { id: '-', text: '-' },
+        { id: 'show', text: '显示主界面' },
+        { id: 'hide', text: '隐藏主界面' },
+        { id: '-', text: '-' },
+        { id: 'exit', text: '退出' }
+    ],
+
+    async resolveIcon() {
+        try {
+            return await UI.getTrayIconPath('tray.ico');
+        } catch (error) {
+            void Logger.warn('tray.ico 不可用，回退 app.ico', { module: 'tray', action: 'resolve-icon' }, error);
+        }
+        try {
+            return await UI.getTrayIconPath('app.ico');
+        } catch (error) {
+            void Logger.warn('托盘图标均不可用，使用默认图标', { module: 'tray', action: 'resolve-icon' }, error);
+        }
+        return '';
+    },
+
+    async buildImage() {
+        let icon = await this.resolveIcon();
+        if (icon) {
             try {
-                if ((await Neutralino.filesystem.getStats(candidate)).isFile) {
-                    this.execPath = candidate;
-                    return candidate;
-                }
+                const absolute = await Neutralino.filesystem.getAbsolutePath(icon);
+                if (absolute) icon = absolute;
             } catch (error) { }
         }
-        return null;
-    },
-    async start() {
-        if (window.NL_OS !== 'Windows') return false;
-        if (this.watchdogTimer) return true;
-        if (this.spawnPromise) return this.spawnPromise;
-        this.spawnPromise = (async () => {
-            const executable = await this.resolveExecutable();
-            if (!executable) {
-                void Logger.warn('未找到托盘进程，托盘不可用', { module: 'tray', action: 'resolve-host' });
-                return false;
-            }
-            const runtime = await Store.getRuntimeDirectory();
-            if (!runtime) return false;
-            this.statePath = await Neutralino.filesystem.getJoinedPath(runtime, 'tray-state.txt');
-            this.notifyTmpPath = await Neutralino.filesystem.getJoinedPath(runtime, 'tray-commands.txt');
-            try { await Neutralino.filesystem.writeFile(this.notifyTmpPath, ''); } catch (error) { }
-            const instanceId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-            this.pipeName = `classbroom-tray-${instanceId}`;
-            this.stateName = `classbroom-tray-state-${instanceId}`;
-            this.lastState = null;
-            let icon = '';
-            try {
-                icon = await UI.getTrayIconPath('tray.ico');
-            } catch (error) {
-                void Logger.warn('tray.ico 解析失败，尝试回退 app.ico', { module: 'tray', action: 'resolve-icon' }, error);
-                try {
-                    icon = await UI.getTrayIconPath('app.ico');
-                } catch (fallbackError) {
-                    void Logger.warn('托盘图标均不可用，由宿主自行回退到系统图标', { module: 'tray', action: 'resolve-icon' }, fallbackError);
-                }
-            }
-            const quote = (value) => `"${String(value).replace(/"/g, '\\"')}"`;
-            // 主程序路径用于 C++ 托盘弹出"设置"等需要主窗口的菜单项
-            const appPath = Startup && typeof Startup.getExecutablePath === 'function'
-                ? await Startup.getExecutablePath().catch(() => '')
-                : '';
-            const args = [
-                'tray',
-                `--data=${runtime}`,
-                `--state=${this.statePath}`,
-                `--pipe=${this.pipeName}`,
-                `--notify-file=${this.notifyTmpPath}`,
-                `--state-name=${this.stateName}`,
-                `--app=${appPath}`,
-                `--icon=${icon || ''}`
-            ].join(' ');
-            const pid = await Neutralino.os.spawnProcess(`${quote(executable)} ${args}`);
-            this.pid = Number(pid) || 0;
-            void Logger.info('托盘进程已启动', { module: 'tray', action: 'spawn', context: { executable, pid: this.pid, icon } });
-            const running = await this.verifyProcessAlive();
-            if (!running) {
-                void Logger.error('托盘进程启动后立即退出，托盘不可用', { module: 'tray', action: 'spawn-verify', context: { executable, pid: this.pid, args } });
-                this.execPath = null;
-                return false;
-            }
-            this.watchdogTimer = setInterval(() => this.ensureAlive(), 15000);
-            this.startNotifyListener();
-            // 进程稳定后再同步一次真实状态，避免启动瞬间误判
-            await this.writeState(UI.windowVisible === true);
-            return true;
-        })();
-        try {
-            return await this.spawnPromise;
-        } finally {
-            this.spawnPromise = null;
-        }
-    },
-    async verifyProcessAlive() {
-        const executable = this.execPath;
-        const fileName = executable ? executable.split(/[\\/]/).pop() : 'classbroom-tray.exe';
-        try {
-            await new Promise((resolve) => setTimeout(resolve, 400));
-            const result = await Neutralino.os.execCommand(`tasklist /FI "IMAGENAME eq ${fileName}" /NH`);
-            return new RegExp(fileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(String(result.stdOut || ''));
-        } catch (error) {
-            void Logger.warn('托盘进程存活检查失败', { module: 'tray', action: 'verify' }, error);
-            return true;
-        }
+        const menuItems = this.menuItems;
+        return { icon, menuItems };
     },
 
-    async stop() {
-        clearInterval(this.watchdogTimer);
-        this.watchdogTimer = null;
-        clearInterval(this.notifyTimer);
-        this.notifyTimer = null;
-        // 下发 exit 让 C++ 侧自行移除图标并退出，避免按名字误杀其它实例
-        await this.sendPipe('exit');
-        await new Promise((resolve) => setTimeout(resolve, 300));
+    async start() {
+        this.bindEvents();
+        this.bound = true;
+        await this.apply(UI.windowVisible === true, true);
+        return true;
     },
-    async writeState(visible = UI.windowVisible === true) {
-        if (!this.statePath) return;
-        const signature = `${visible ? 'visible' : 'hidden'}|${AppData.autoStart === true ? 1 : 0}`;
-        if (signature === this.lastState) return;
-        this.lastState = signature;
-        const text = buildTrayState(visible, AppData.autoStart === true);
-        try {
-            await Neutralino.filesystem.writeFile(this.statePath, text);
-        } catch (error) {
-            void Logger.warn('写入托盘菜单状态失败', { module: 'tray', action: 'write-state' }, error);
-        }
-        await this.sendPipe(`state ${text.trim().replace(/\s+/g, ' ')}`);
+
+    bindEvents() {
+        if (this.eventsBound) return;
+        this.eventsBound = true;
+        Neutralino.events.on('trayMenuItemClicked', (event) => {
+            const id = event?.detail?.id;
+            if (id) void this.handleClick(id);
+        });
     },
-    /** 通过命名管道把状态或指令交给 C++ 托盘；写失败视为托盘未就绪，状态文件仍可兜底。 */
-    async sendPipe(command) {
-        if (!this.pipeName) return false;
-        const script = "try{$p=New-Object System.IO.Pipes.NamedPipeClientStream('.',$env:CB_TRAY_PIPE,'Out');" +
-            "$p.Connect(300);$w=New-Object System.IO.StreamWriter($p);" +
-            "$w.Write($env:CB_TRAY_CMD);$w.Flush();$p.Dispose()}catch{}";
-        try {
-            await Neutralino.os.execCommand(
-                `powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "${script}"`,
-                { env: `CB_TRAY_PIPE=${this.pipeName};CB_TRAY_CMD=${command}` }
-            );
-            return true;
-        } catch (error) {
-            void Logger.warn('托盘管道写入失败', { module: 'tray', action: 'pipe-write' }, error);
-            return false;
-        }
-    },
-    async ensureAlive() {
-        if (!this.watchdogTimer || !this.pid) return;
-        try {
-            const result = await Neutralino.os.execCommand(`tasklist /FI "PID eq ${this.pid}" /NH`);
-            if (/classbroom-tray\.exe/i.test(String(result.stdOut || ''))) return;
-        } catch (error) {
+
+    async apply(visible = UI.windowVisible === true, force = false) {
+        if (!this.bound) {
+            this.pendingVisible = visible;
+            this.pendingForce = this.pendingForce || force;
             return;
         }
-        void Logger.warn('托盘进程已退出，尝试重新启动', { module: 'tray', action: 'watchdog-restart', context: { pid: this.pid } });
-        clearInterval(this.watchdogTimer);
-        this.watchdogTimer = null;
-        await this.start();
-    },
-
-    /** 轮询托盘事件队列文件，把菜单请求转成主程序动作。 */
-    startNotifyListener() {
-        if (!this.notifyTmpPath || this.notifyTimer) return;
-        this.notifyTimer = setInterval(() => { void this.drainNotifyQueue(); }, 500);
-    },
-
-    async drainNotifyQueue() {
-        if (this.notifyDraining) return;
-        this.notifyDraining = true;
+        this.pendingVisible = visible;
+        this.pendingForce = this.pendingForce || force;
+        if (this.applying) return;
+        this.applying = true;
         try {
-            let text = '';
-            try { text = await Neutralino.filesystem.readFile(this.notifyTmpPath); } catch (error) { return; }
-            const lines = String(text || '').split(/\r?\n/).filter((line) => line.trim());
-            if (!lines.length) return;
-            await Neutralino.filesystem.writeFile(this.notifyTmpPath, '');
-            for (const line of lines) await this.handleNotifyCommand(line.trim());
+            while (this.pendingVisible !== null) {
+                const targetVisible = this.pendingVisible;
+                const targetForce = this.pendingForce;
+                this.pendingVisible = null;
+                this.pendingForce = false;
+                const image = await this.buildImage();
+                const signature = JSON.stringify({
+                    icon: image.icon,
+                    visible: targetVisible
+                });
+                if (!targetForce && signature === this.lastSignature) continue;
+                this.lastSignature = signature;
+                try {
+                    await Neutralino.os.setTray(image);
+                } catch (error) {
+                    void Logger.warn('设置托盘菜单失败', { module: 'tray', action: 'set' }, error);
+                }
+            }
         } finally {
-            this.notifyDraining = false;
+            this.applying = false;
         }
     },
 
-    async handleNotifyCommand(command) {
-        void Logger.info('收到托盘菜单操作', { module: 'tray', action: 'menu-action', context: { command } });
+    async handleClick(id) {
+        if (!id) return;
+        void Logger.info('收到托盘菜单操作', { module: 'tray', action: 'menu-action', context: { id } });
         try {
-            if (command === 'settings') {
+            if (id === 'show') await UI.showMainWindow();
+            else if (id === 'hide') UI.hideMainWindow('tray-menu');
+            else if (id === 'settings') {
                 await UI.showMainWindow();
                 await WindowManager.openSettings();
-            } else if (command === 'refresh') {
-                await UI.handleRefresh();
-            } else if (command === 'check-update') {
-                await Updater.check({ silent: false });
-            } else if (command === 'autostart') {
-                // 托盘菜单勾选后直接写入注册表，并回写配置保持一致
-                await Startup.setEnabled(AppData.autoStart === true);
-            } else if (command === 'exit') {
-                await App.shutdown('tray-menu');
-            }
+            } else if (id === 'refresh') await UI.handleRefresh();
+            else if (id === 'exit') await App.shutdown('tray-menu');
         } catch (error) {
-            void Logger.error('托盘菜单操作失败', { module: 'tray', action: 'menu-action', context: { command } }, error);
+            void Logger.error('托盘菜单操作失败', { module: 'tray', action: 'menu-action', context: { id } }, error);
         }
     },
 
-    scheduleUpdate(visible = UI.windowVisible === true) {
-        if (!this.watchdogTimer) return;
-        void this.writeState(visible);
+    stop() {
+        try {
+            void Neutralino.os.setTray({ menuItems: [] });
+        } catch (error) { }
+        this.bound = false;
+        this.lastSignature = null;
+    },
+
+    scheduleUpdate(visible = UI.windowVisible === true, force = false) {
+        void this.apply(visible, force);
     }
 };
 
@@ -826,7 +712,6 @@ const Startup = {
         if (!home) throw new Error('无法获取当前用户目录');
         return home;
     },
-    /** 按当前平台写入或清除开机自启项。 */
     async setEnabled(enabled) {
         if (window.NL_OS === 'Windows') return this.setWindows(enabled);
         if (window.NL_OS === 'Darwin') return this.setMacOS(enabled);
@@ -1189,7 +1074,6 @@ const Onboarding = {
     dialogWindowSize: { width: 900, height: 620 },
     active: false,
 
-    /** 独立引导窗口内的初始化：绑定按钮与拖拽，不再走对话框。 */
     startStandalone({ returnTab = null } = {}) {
         this.active = true;
         document.body.classList.add('onboarding-window-mode');
@@ -1293,7 +1177,6 @@ const WindowManager = {
                 minWidth: 960,
                 minHeight: 620,
                 resizable: true,
-                // 与主窗口一致：无边框透明窗口，圆角由 #view-settings 的 4px 留白透出
                 borderless: true,
                 transparent: true,
                 center: true
@@ -1306,7 +1189,6 @@ const WindowManager = {
         }
     },
 
-    /** 引导窗口与设置窗口同级：始终以独立窗口打开，内容由 window=onboarding 承载。 */
     async openGuide({ returnTab = null } = {}) {
         if (WINDOW_MODE !== 'main') return;
         if (this.guideCreating) return;
@@ -1353,7 +1235,8 @@ const Updater = {
                 notes: String(data.body || '').trim(),
                 url: String(data.html_url || APP_CONFIG.releasesPage),
                 publishedAt: data.published_at || null,
-                prerelease: data.prerelease === true
+                prerelease: data.prerelease === true,
+                assets: Array.isArray(data.assets) ? data.assets : []
             };
         } catch (error) {
             void Logger.warn('GitHub API 获取版本失败，回退网页解析', { module: 'update', action: 'fetch-api' }, error);
@@ -1367,24 +1250,86 @@ const Updater = {
                 name: '',
                 notes: '',
                 url: finalUrl,
-                publishedAt: null
+                publishedAt: null,
+                assets: []
             };
         }
     },
+
+    isInstallerAsset(asset) {
+        if (!asset || !asset.name) return false;
+        const lower = String(asset.name).toLowerCase();
+        if (!lower.includes('setup') || !lower.endsWith('.exe')) return false;
+        return !lower.includes('arm64') && !lower.includes('armhf');
+    },
+
+    pickInstaller(assets) {
+        if (!Array.isArray(assets)) return null;
+        const setups = assets.filter((asset) => this.isInstallerAsset(asset));
+        if (!setups.length) return null;
+        const os = String(window.NL_OS || '').toLowerCase();
+        const arch = String(window.NL_ARCH || '').toLowerCase();
+        const matched = setups.find((asset) => {
+            const lower = asset.name.toLowerCase();
+            const archHit = arch.includes('x64') ? lower.includes('x64') : arch.includes('arm') ? lower.includes('arm') : true;
+            const osHit = os.includes('window') ? true : lower.includes(os);
+            return archHit && osHit;
+        });
+        return matched || setups[0];
+    },
+
+    async downloadUpdate(installer, version) {
+        const targetDir = await Store.getDownloadDir();
+        const targetPath = await Neutralino.filesystem.getJoinedPath(targetDir, installer.name);
+        const size = Number(installer.size) || 0;
+        const sizeText = size ? `（${(size / 1024 / 1024).toFixed(1)} MB）` : '';
+        this.setProgress(0, `正在下载 ClassBroom ${version} ${sizeText}`);
+        try {
+            await Neutralino.filesystem.downloadFile(installer.browser_download_url, targetPath, {
+                progress: (e) => {
+                    const percent = e.detail?.total ? (e.detail.received / e.detail.total) * 100 : 0;
+                    this.setProgress(percent, `正在下载 ${installer.name} ${percent.toFixed(0)}%`);
+                }
+            });
+        } finally {
+            this.setProgress(null);
+        }
+        return targetPath;
+    },
+
+    setProgress(percent, text) {
+        const bar = document.querySelector('#app-dialog-body .update-progress-bar');
+        const label = document.querySelector('#app-dialog-body .update-progress-text');
+        if (text && label) label.textContent = text;
+        if (!bar) return;
+        if (percent === null) {
+            bar.classList.add('is-indeterminate');
+            bar.style.width = '100%';
+            return;
+        }
+        bar.classList.remove('is-indeterminate');
+        bar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+    },
     
     async check({ silent = false } = {}) {
-        const current = String(window.NL_APPVERSION || '').trim();
+        const current = this.normalizeVersion(window.NL_APPVERSION);
         AppData.lastUpdateCheckAt = new Date().toISOString();
         try {
             const latest = await this.fetchLatest();
             const delta = this.compareVersions(latest.version, current);
-            AppData.latestKnownVersion = latest.version;
+            AppData.latestKnownVersion = this.normalizeVersion(latest.version);
             const hasUpdate = delta > 0;
-            if (hasUpdate && !silent) await this.promptUpdate(latest, current);
+            if (hasUpdate && !silent) {
+                await this.ensureDialogVisible();
+                await this.promptUpdate(latest, current);
+            }
             return hasUpdate;
         } catch (error) {
             void Logger.warn('版本检查失败', { module: 'update', action: 'check' }, error);
-            if (!silent) await Dialog.alert(`无法获取最新版本信息。\n${error.message || error}`, '检查更新失败', 'warning');
+            if (!silent) {
+                await this.ensureDialogVisible();
+                await Dialog.alert(`无法获取最新版本信息。\n${error.message || error}`, '检查更新失败', 'warning');
+            }
             return false;
         } finally {
             try {
@@ -1396,27 +1341,117 @@ const Updater = {
         }
     },
 
-    
+    async ensureDialogVisible() {
+        if (typeof UI === 'undefined' || WINDOW_MODE !== 'main') return;
+        if (UI.windowVisible !== true) await UI.showMainWindow();
+    },
+
     async promptUpdate(latest, current) {
         const notes = latest.notes
-            ? `<pre class="update-notes">${this.escapeHtml(latest.notes.slice(0, 1200))}</pre>`
+            ? `<div class="update-notes">${this.renderMarkdown(latest.notes.slice(0, 4000))}</div>`
             : '<div class="update-meta-line">该版本未提供更新说明。</div>';
+        const installer = this.pickInstaller(latest.assets);
         const html = `
             <div class="update-dialog">
-                <div class="update-meta-line">当前版本 <b>v${this.escapeHtml(current || '未知')}</b> → 最新版本 <b>v${this.escapeHtml(latest.version)}</b></div>
+                <div class="update-meta-line">当前版本 <b>v${this.escapeHtml(current || '未知')}</b> → 最新版本 <b>${this.escapeHtml(this.normalizeVersion(latest.version))}</b></div>
                 ${notes}
+                ${installer ? `<div class="update-progress" hidden><div class="update-progress-track"><div class="update-progress-bar is-indeterminate"></div></div><div class="update-progress-text"></div></div>` : ''}
             </div>`;
-        const go = await Dialog.show({
-            title: '发现新版本',
-            html,
-            wide: true,
+        const buttons = [{ text: '稍后提醒', value: false }];
+        if (installer) buttons.push({ text: '下载更新', value: 'download' });
+        buttons.push({ text: '前往发布页', value: 'page', primary: !installer });
+        const action = await Dialog.show({ title: '发现新版本', html, wide: true, type: 'info', buttons });
+        if (action === 'page') await this.openReleasePage(latest.url);
+        if (action === 'download') await this.downloadAndInstall(installer, latest);
+    },
+
+    async downloadAndInstall(installer, latest) {
+        const progress = document.querySelector('#app-dialog-body .update-progress');
+        if (progress) progress.hidden = false;
+        let path;
+        try {
+            path = await this.downloadUpdate(installer, latest.version);
+        } catch (error) {
+            void Logger.error('下载更新失败', { module: 'update', action: 'download' }, error);
+            await Dialog.alert(`下载更新失败，可前往发布页手动下载。\n${error.message || error}`, '下载失败', 'warning');
+            return;
+        }
+        const launch = await Dialog.show({
+            title: '下载完成',
+            message: `安装包已保存到：\n${path}\n\n是否立即运行安装程序？运行后应用将退出`,
             type: 'info',
             buttons: [
-                { text: '稍后提醒', value: false },
-                { text: '前往下载', value: true, primary: true }
+                { text: '仅保存', value: false },
+                { text: '立即安装', value: true, primary: true }
             ]
         });
-        if (go === true) await this.openReleasePage(latest.url);
+        if (launch !== true) return;
+        try {
+            await Neutralino.os.execCommand(`"${path}"`);
+        } catch (error) {
+            void Logger.error('启动安装程序失败', { module: 'update', action: 'install' }, error);
+            await Dialog.alert(`无法启动安装程序，请手动运行：\n${path}`, '启动失败', 'warning');
+            return;
+        }
+        await App.shutdown('update-install');
+    },
+
+    normalizeVersion(value) {
+        return String(value || '').trim().replace(/^v+/i, '');
+    },
+
+    renderInline(text) {
+        let out = this.escapeHtml(text);
+        out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+        out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        out = out.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
+        out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+        return out;
+    },
+
+    renderMarkdown(text) {
+        const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+        const html = [];
+        let list = null;
+        let inCode = false;
+        const closeList = () => {
+            if (list) { html.push(`</${list}>`); list = null; }
+        };
+        lines.forEach((line) => {
+            if (/^```/.test(line)) {
+                closeList();
+                html.push(inCode ? '</code></pre>' : '<pre><code>');
+                inCode = !inCode;
+                return;
+            }
+            if (inCode) { html.push(`${this.escapeHtml(line)}\n`); return; }
+            const trimmed = line.trim();
+            if (!trimmed) { closeList(); return; }
+            const heading = trimmed.match(/^(#{1,4})\s+(.*)$/);
+            if (heading) {
+                closeList();
+                const level = Math.min(6, heading[1].length + 2);
+                html.push(`<h${level}>${this.renderInline(heading[2])}</h${level}>`);
+                return;
+            }
+            const bullet = trimmed.match(/^[-*+]\s+(.*)$/);
+            if (bullet) {
+                if (list !== 'ul') { closeList(); html.push('<ul>'); list = 'ul'; }
+                html.push(`<li>${this.renderInline(bullet[1])}</li>`);
+                return;
+            }
+            const ordered = trimmed.match(/^\d+[.)]\s+(.*)$/);
+            if (ordered) {
+                if (list !== 'ol') { closeList(); html.push('<ol>'); list = 'ol'; }
+                html.push(`<li>${this.renderInline(ordered[1])}</li>`);
+                return;
+            }
+            closeList();
+            html.push(`<p>${this.renderInline(trimmed)}</p>`);
+        });
+        closeList();
+        if (inCode) html.push('</code></pre>');
+        return html.join('');
     },
 
     async openReleasePage(url) {
@@ -1959,11 +1994,6 @@ const UI = {
         settingsDragHandle: document.getElementById('settings-drag-handle'),
         settingsActions: document.getElementById('settings-actions'),
         themeSelectWrap: document.getElementById('theme-select-wrap'),
-        btnSettingsUnlock: document.getElementById('btn-settings-unlock'),
-        inputSettingsLockMode: document.getElementById('input-settings-lock-mode'),
-        settingsLockPinFields: document.getElementById('settings-lock-pin-fields'),
-        inputSettingsLockPin: document.getElementById('input-settings-lock-pin'),
-        inputSettingsLockPinConfirm: document.getElementById('input-settings-lock-pin-confirm'),
         timeline: document.getElementById('timeline'),
         timeDisplay: document.getElementById('time-display'),
         timeClock: document.getElementById('time-clock'),
@@ -2074,9 +2104,6 @@ const UI = {
     },
 
     timeTimer: null,
-    settingsAccessGranted: false,
-    settingsReadOnly: false,
-    pinInputRevision: 0,
     locationResults: [],
     bulkMode: false,
     bulkSelected: new Set(),
@@ -2100,11 +2127,6 @@ const UI = {
         this.el.btnRefresh.addEventListener('click', () => this.handleRefresh());
         this.el.btnClose.addEventListener('click', () => this.hideMainWindow('close-button'));
         this.el.btnSettings.addEventListener('click', () => WindowManager.openSettings());
-        this.el.btnSettingsUnlock.addEventListener('click', () => {
-            this.closeSettingsMoreMenu();
-            this.applySettingsReadOnly(false);
-        });
-        this.el.inputSettingsLockMode.addEventListener('change', () => this.updateSettingsLockFields());
         this.el.btnCancelSettings?.addEventListener('click', () => this.cancelSettings());
         this.el.btnSaveSettings.addEventListener('click', () => this.saveSettings());
         this.el.btnCourseMore?.addEventListener('click', () => this.toggleCourseMore());
@@ -2134,7 +2156,7 @@ const UI = {
             this.setUpdateStatus('正在检查更新…');
             try {
                 const hasUpdate = await Updater.check({ silent: false });
-                if (!hasUpdate) this.setUpdateStatus(`已是最新版本 v${window.NL_APPVERSION || '--'}`, 'is-latest');
+                if (!hasUpdate) this.setUpdateStatus(`已是最新版本 v${Updater.normalizeVersion(window.NL_APPVERSION) || '--'}`, 'is-latest');
             } finally {
                 button.disabled = false;
                 this.renderAboutUpdateState();
@@ -2147,7 +2169,7 @@ const UI = {
         window.addEventListener('drop', (event) => this.handleDrop(event));
         await Neutralino.events.on('windowClose', () => {
             if (WINDOW_MODE !== 'main') {
-                void WindowManager.broadcast('cb:child-closed', { mode: WINDOW_MODE });
+                if (!this.willCloseSettingsWindow) void WindowManager.broadcast('cb:child-closed', { mode: WINDOW_MODE });
                 return;
             }
             if (App.shuttingDown) {
@@ -2266,7 +2288,7 @@ const UI = {
         if (WINDOW_MODE === 'main') this.startClock();
     },
 
-    /** 首屏在 HTML 中默认不可见，等尺寸/位置落定后再释放，避免闪烁。 */
+    
     revealBootView() {
         document.documentElement.classList.remove('ui-booting');
     },
@@ -2434,7 +2456,7 @@ const UI = {
         this.updateThemeColorScheme();
     },
 
-    /** 让浏览器控件（滚动条、原生下拉、复选框）跟随主题深浅色。 */
+    
     updateThemeColorScheme() {
         const darkThemes = ['midnight', 'graphite', 'high-contrast'];
         const scheme = darkThemes.includes(document.documentElement.dataset.theme) ? 'dark' : 'light';
@@ -2605,14 +2627,14 @@ const UI = {
 
     
     renderAboutUpdateState() {
-        const current = String(window.NL_APPVERSION || '').trim();
-        const latest = String(AppData.latestKnownVersion || '').trim();
+        const current = Updater.normalizeVersion(window.NL_APPVERSION);
+        const latest = Updater.normalizeVersion(AppData.latestKnownVersion);
         if (!latest) {
             this.setUpdateStatus(current ? `当前版本 v${current}` : '尚未检查更新');
             return;
         }
         if (Updater.compareVersions(latest, current) > 0) {
-            this.setUpdateStatus(`发现新版本 v${latest}（当前 v${current || '未知'}）`, 'has-update');
+            this.setUpdateStatus(`发现新版本 ${latest}（当前 v${current || '未知'}）`, 'has-update');
         } else {
             this.setUpdateStatus(`已是最新版本 v${current || latest}`, 'is-latest');
         }
@@ -2639,7 +2661,8 @@ const UI = {
     },
 
     async setWindowDragRegion(region) {
-        if (AppData.snapToTop === true) {
+        const isSettingsWindow = WINDOW_MODE !== 'main';
+        if (!isSettingsWindow && AppData.snapToTop === true) {
             await this.clearWindowDragRegion();
             return;
         }
@@ -2671,7 +2694,7 @@ const UI = {
     },
 
     isDragLocked() {
-        return AppData.snapToTop === true;
+        return AppData.snapToTop === true && !document.body.classList.contains('settings-window-mode');
     },
 
     renderDragLockState() {
@@ -2687,17 +2710,13 @@ const UI = {
         main.dataset.dragBound = '1';
         main.addEventListener('mousedown', (event) => {
             if (event.button !== 0) return;
+            if (this.isDragLocked()) {
+                event.preventDefault();
+                return;
+            }
             if (event.target.closest('button, input, textarea, select, a, label, .custom-select')) return;
             const startX = event.screenX;
             const startY = event.screenY;
-            // 吸附模式下没有原生拖拽区域，直接起拖；其余情况等位移超过阈值再起拖
-            if (this.isDragLocked()) {
-                event.preventDefault();
-                void Neutralino.window.beginDrag(startX, startY).catch((error) => {
-                    void Logger.warn('窗口拖动失败', { module: 'window', action: 'begin-drag-main' }, error);
-                });
-                return;
-            }
             const onMove = async (moveEvent) => {
                 const dx = Math.abs(moveEvent.screenX - startX);
                 const dy = Math.abs(moveEvent.screenY - startY);
@@ -2740,6 +2759,10 @@ const UI = {
         header.dataset.dragBound = '1';
         header.addEventListener('mousedown', (event) => {
             if (event.button !== 0) return;
+            if (this.isDragLocked()) {
+                event.preventDefault();
+                return;
+            }
             if (event.target.closest('button, input, textarea, select, a, label, .custom-select, .tab-btn, .settings-actions')) return;
             const startX = event.screenX;
             const startY = event.screenY;
@@ -2766,6 +2789,10 @@ const UI = {
     async positionWindow(size, top) {
         await Neutralino.window.setSize(size);
         this.syncScaledViewBounds();
+        if (WINDOW_MODE === 'settings') {
+            await this.centerOnScreen();
+            return;
+        }
         await Neutralino.window.center();
         if (AppData.snapToTop === true) {
             const centeredPosition = await Neutralino.window.getPosition();
@@ -2775,6 +2802,24 @@ const UI = {
         if (top !== undefined) {
             const centeredPosition = await Neutralino.window.getPosition();
             await Neutralino.window.move(centeredPosition.x ?? 0, top);
+        }
+    },
+
+    async centerOnScreen() {
+        try {
+            const size = await Neutralino.window.getSize();
+            const width = Math.round(Number(size?.width) || 0);
+            const height = Math.round(Number(size?.height) || 0);
+            if (width <= 0 || height <= 0) {
+                await Neutralino.window.center();
+                return;
+            }
+            const left = Math.max(0, Math.round((window.screen.availWidth - width) / 2));
+            const top = Math.max(0, Math.round((window.screen.availHeight - height) / 2));
+            await Neutralino.window.move(left, top);
+        } catch (error) {
+            void Logger.warn('设置窗口居中失败', { module: 'window', action: 'center-settings' }, error);
+            await Neutralino.window.center().catch(() => { });
         }
     },
 
@@ -2805,7 +2850,9 @@ const UI = {
                 const available = timeline.clientWidth;
                 let contentWidth = 0;
                 timeline.querySelectorAll('.time-node').forEach((node) => {
-                    const nameWidth = node.querySelector('.name')?.scrollWidth || 0;
+                    const nameWidth = (node.querySelector('.name-text')?.scrollWidth || 0)
+                        + (node.querySelector('.time-node-original')?.scrollWidth || 0)
+                        + (node.querySelector('.time-node-override-tag')?.scrollWidth || 0) + 8;
                     const timeWidth = node.querySelector('.time')?.scrollWidth || 0;
                     contentWidth += Math.max(nameWidth, timeWidth, 40);
                 });
@@ -2930,10 +2977,7 @@ const UI = {
         const apply = () => {
             const changed = this.windowVisible;
             this.windowVisible = false;
-            if (changed) {
-                TrayHost.scheduleUpdate(false);
-                this.scheduleTrayUpdate(60, 'window-hidden');
-            }
+            if (changed) TrayHost.scheduleUpdate(false);
         };
         try {
             const task = Neutralino.window.hide();
@@ -2956,7 +3000,6 @@ const UI = {
             await Neutralino.window.show();
             this.windowVisible = true;
             TrayHost.scheduleUpdate(true);
-            this.scheduleTrayUpdate(60, 'window-shown');
             await Neutralino.window.focus();
             this.scheduleFitWindow(200);
         } catch (error) {
@@ -2966,25 +3009,26 @@ const UI = {
     },
 
     trayBound: false,
-    trayUpdateTimer: null,
     trayIconPathCache: new Map(),
 
     async initTray() {
         this.trayBound = await TrayHost.start();
-        if (this.trayBound) void Logger.info('C++ 托盘宿主已就绪', { module: 'tray', action: 'init-complete' });
+        if (this.trayBound) void Logger.info('原生托盘已就绪', { module: 'tray', action: 'init-complete' });
     },
 
     async getTrayIconPath(fileName) {
         if (this.trayIconPathCache.has(fileName)) return this.trayIconPathCache.get(fileName);
         const errors = [];
-        const candidates = this.getTrayIconCandidates(fileName);
-        for (const candidate of candidates) {
+        const remember = async (candidate) => {
+            const absolutePath = await Neutralino.filesystem.getAbsolutePath(candidate);
+            this.trayIconPathCache.set(fileName, absolutePath);
+            return absolutePath;
+        };
+        for (const candidate of this.getTrayIconCandidates(fileName)) {
             try {
                 const stats = await Neutralino.filesystem.getStats(candidate);
                 if (!stats.isFile) continue;
-                const absolutePath = await Neutralino.filesystem.getAbsolutePath(candidate);
-                this.trayIconPathCache.set(fileName, absolutePath);
-                return absolutePath;
+                return await remember(candidate);
             } catch (error) {
                 errors.push(`${candidate} => ${error?.message || error}`);
             }
@@ -3000,28 +3044,13 @@ const UI = {
                 const tempPath = await Neutralino.filesystem.getJoinedPath(window.NL_DATAPATH, fileName);
                 if (typeof content === 'string') await Neutralino.filesystem.writeFile(tempPath, content);
                 else await Neutralino.filesystem.writeBinaryFile(tempPath, content);
-                const absolutePath = await Neutralino.filesystem.getAbsolutePath(tempPath);
-                this.trayIconPathCache.set(fileName, absolutePath);
-                return absolutePath;
+                return await remember(tempPath);
             } catch (error) {
                 errors.push(`${resourcePath} => ${error?.message || error}`);
             }
         }
-        void Logger.warn('托盘图标路径解析失败', { module: 'tray', action: 'resolve', context: { candidates, errors } });
+        void Logger.warn('托盘图标路径解析失败', { module: 'tray', action: 'resolve', context: { errors } });
         throw new Error(errors.join(' | ') || `未找到托盘图标: ${fileName}`);
-    },
-
-    scheduleTrayUpdate(delay = 150, reason = 'state-change') {
-        clearTimeout(this.trayUpdateTimer);
-        this.trayUpdateTimer = setTimeout(() => {
-            TrayHost.scheduleUpdate();
-        }, delay);
-    },
-
-    updateTrayMenu(reason = 'manual') {
-        if (!TrayHost.watchdogTimer) return Promise.resolve();
-        TrayHost.scheduleUpdate();
-        return Promise.resolve();
     },
 
     getTrayIconCandidates(fileName) {
@@ -3049,13 +3078,10 @@ const UI = {
         const enabled = AppData.autoStart !== true;
         try {
             await Startup.setEnabled(enabled);
-            const updatedData = { ...AppData, autoStart: enabled };
-            await Store.saveToRegistry(updatedData);
-            AppData = updatedData;
+            AppData.autoStart = enabled;
+            await Store.saveToRegistry(AppData);
             this.el.inputAutoStart.checked = enabled;
-            // 只推送状态，托盘侧已按菜单勾选同步过、避免重复翻转
-            TrayHost.lastState = null;
-            this.scheduleTrayUpdate();
+            TrayHost.scheduleUpdate();
         } catch (error) {
             void Logger.error('开机自启设置失败', { module: 'startup', action: 'toggle' }, error);
             await this.showDialogWithRoom(() => Dialog.alert(error.message || String(error), '设置失败', 'danger'));
@@ -3462,7 +3488,7 @@ const UI = {
         if (!Array.isArray(imported.subjects)) imported.subjects = [];
         imported.onboardingCompleted = true;
         imported.onboardingCompletedAt = AppData.onboardingCompletedAt || new Date().toISOString();
-        imported.settingsLock = JSON.parse(JSON.stringify(AppData.settingsLock || { mode: 'off' }));
+        delete imported.settingsLock;
         delete imported.version;
         SecretVault.remember('weather:apiHost', imported.weather.apiHost || '');
         SecretVault.remember('weather:location', imported.weather.location || '');
@@ -3780,7 +3806,7 @@ const UI = {
             'bottomAlign', 'bottomOffset', 'showWeather', 'showTimeline', 'showBottomText',
             'showClockSeconds',
             'lastUpdateCheckAt', 'latestKnownVersion',
-            'onboardingCompleted', 'onboardingCompletedAt', 'settingsLock']);
+            'onboardingCompleted', 'onboardingCompletedAt']);
         Object.keys(clone).forEach((key) => {
             if (!known.has(key)) payload[key] = clone[key];
         });
@@ -3851,58 +3877,7 @@ const UI = {
         }
     },
 
-    getSettingsLockMode() {
-        return ['off', 'readonly', 'pin'].includes(AppData.settingsLock?.mode) ? AppData.settingsLock.mode : 'off';
-    },
-
-    async ensureSettingsAccess() {
-        if (this.getSettingsLockMode() !== 'pin' || this.settingsAccessGranted) return true;
-        const verifier = AppData.settingsLock?.pinVerifier;
-        if (!verifier) {
-            await Dialog.alert('PIN 校验数据不可用，无法解锁设置。', '设置已锁定', 'danger');
-            return false;
-        }
-        for (let attempt = 0; attempt < 5; attempt += 1) {
-            const dialogResult = Dialog.show({
-                title: '设置已锁定',
-                html: '<label for="settings-pin-entry">请输入 PIN</label><input id="settings-pin-entry" class="settings-pin-entry" type="password" autocomplete="current-password" maxlength="64">',
-                buttons: [
-                    { text: '取消', value: false },
-                    { text: '解锁', value: true, primary: true }
-                ]
-            });
-            document.getElementById('settings-pin-entry')?.focus({ preventScroll: true });
-            const result = await dialogResult;
-            if (result !== true) return false;
-            const pin = document.getElementById('settings-pin-entry')?.value || '';
-            if (await SettingsLock.verifyPin(pin, verifier)) {
-                this.settingsAccessGranted = true;
-                return true;
-            }
-            await Dialog.alert(`PIN 不正确，还可尝试 ${4 - attempt} 次。`, '无法解锁', 'warning');
-        }
-        return false;
-    },
-
-    updateSettingsLockFields() {
-        this.el.settingsLockPinFields.hidden = this.el.inputSettingsLockMode.value !== 'pin';
-    },
-
-    applySettingsReadOnly(locked) {
-        this.settingsReadOnly = Boolean(locked);
-        this.el.viewSettings.classList.toggle('is-readonly', this.settingsReadOnly);
-        this.el.settingsBody.inert = this.settingsReadOnly;
-        this.el.inputAutoStart.disabled = this.settingsReadOnly;
-        if (this.el.themeSelectWrap) this.el.themeSelectWrap.inert = this.settingsReadOnly;
-        this.el.btnSettingsUnlock.hidden = !this.settingsReadOnly;
-        this.syncSettingsActionButtons();
-        if (this.el.saveState) this.el.saveState.hidden = true;
-        this.el.btnImportConfig.disabled = this.settingsReadOnly;
-        this.el.btnExportConfig.disabled = this.settingsReadOnly;
-    },
-
     async openSettings(configToEdit = null, options = {}) {
-        if (!await this.ensureSettingsAccess()) return false;
         const { tab = null, guide = false } = options;
         EditData = configToEdit
             ? JSON.parse(JSON.stringify(configToEdit))
@@ -3918,7 +3893,6 @@ const UI = {
         if (!EditData.courseOverrides || typeof EditData.courseOverrides !== 'object' || Array.isArray(EditData.courseOverrides)) EditData.courseOverrides = {};
         if (!Array.isArray(EditData.displayProfiles)) EditData.displayProfiles = [];
         delete EditData.displayRules;
-        // 旧版曾用 showBottom 记录底部信息开关，这里统一到 showBottomText
         if (typeof EditData.showBottomText !== 'boolean' && typeof EditData.showBottom === 'boolean') {
             EditData.showBottomText = EditData.showBottom;
         }
@@ -3960,13 +3934,6 @@ const UI = {
         this.el.inputCountdownName.value = EditData.countdownName || '';
         this.el.inputCountdownDate.value = EditData.countdownDate || '';
         this.el.inputBottomFontSize.value = EditData.bottomFontSize || 10;
-        this.el.inputSettingsLockMode.value = ['off', 'readonly', 'pin'].includes(EditData.settingsLock?.mode)
-            ? EditData.settingsLock.mode
-            : 'off';
-        this.el.inputSettingsLockPin.value = '';
-        this.el.inputSettingsLockPinConfirm.value = '';
-        this.pinInputRevision = 0;
-        this.updateSettingsLockFields();
         this.el.inputBottomOffset.value = Math.max(-20, Math.min(20, Number(EditData.bottomOffset) || 0));
         this.setBottomAlign(EditData.bottomAlign || 'right');
         this.syncBottomOffsetLabel();
@@ -3992,14 +3959,13 @@ const UI = {
         CustomSelect.setValue('select-course-font', this.el.inputCourseFont.value);
         this.el.inputBottomColor.value = EditData.bottomColor || '#64748b';
         this.renderSubjectList();
-        // 打开设置时清空上次残留的选择，交给 renderDisplayProfileEditor 定位到当前方案
         this.el.displayProfileEdit.value = '';
         this.renderDisplayProfileEditor();
         this.renderCourseCycleSelector();
         this.renderCourseModeControls();
         CustomSelect.syncAll();
         CustomDatePicker.syncAll();
-        if (this.el.aboutVersion) this.el.aboutVersion.textContent = window.NL_APPVERSION || '--';
+        if (this.el.aboutVersion) this.el.aboutVersion.textContent = Updater.normalizeVersion(window.NL_APPVERSION) || '--';
         this.renderAboutUpdateState();
 
         this.renderCourseList(); 
@@ -4008,22 +3974,18 @@ const UI = {
         this.el.viewSettings.classList.remove('hidden');
         this.bindSettingsDirtyTracking();
         this.settingsSnapshot = this.getSettingsSnapshot();
-        this.applySettingsReadOnly(this.getSettingsLockMode() === 'readonly');
         this.syncSettingsActionButtons();
+        // 设置窗口（独立窗口或主窗口内嵌）均使用独立的拖拽区域，不受主界面吸附置顶限制
+        await this.setWindowDragRegion('settings');
         if (!this.embeddedSettings) {
-            await this.animateWindowSize(APP_CONFIG.settingsSize);
-            await this.setWindowDragRegion('settings');
             this.syncScaledViewBounds();
+            await this.animateWindowSize(APP_CONFIG.settingsSize);
         }
         if (tab) this.switchTab(tab);
         if (guide) this.runWeatherGuide();
         return true;
     },
 
-    /**
-     * 按 data-target 切换设置页标签。
-     * @param {string} target 标签名（main/weather/courses/bottom/about）
-     */
     switchTab(target) {
         if (!target) return;
         document.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -4034,7 +3996,6 @@ const UI = {
         });
         const targetEl = document.getElementById(`tab-${target}`);
         if (targetEl) void targetEl.offsetWidth;
-        // 进入「显示与文本」时重新定位到当前生效的方案，并同步主题预览
         if (target === 'bottom' && this.el.displayProfileEdit) {
             this.loadDisplayProfileForm();
         }
@@ -4238,15 +4199,11 @@ const UI = {
         await dialog;
     },
 
+    willCloseSettingsWindow: false,
     async closeSettings({ silent = false } = {}) {
         this.closeSettingsMoreMenu();
-        this.settingsAccessGranted = false;
-        this.applySettingsReadOnly(false);
-        this.el.inputSettingsLockPin.value = '';
-        this.el.inputSettingsLockPinConfirm.value = '';
-        if (this.embeddedSettings) {
-            this.el.viewSettings.classList.add('hidden');
-            await WindowManager.broadcast('cb:config-updated');
+        if (WINDOW_MODE !== 'main') {
+            this.willCloseSettingsWindow = true;
             await WindowManager.closeSelf();
             return;
         }
@@ -4267,10 +4224,6 @@ const UI = {
             { title: '取消设置', confirmText: hasChanges ? '放弃修改' : '退出设置' }
         );
         if (!confirmed) return;
-        if (WINDOW_MODE !== 'main') {
-            await WindowManager.closeSelf();
-            return;
-        }
         await this.closeSettings();
     },
 
@@ -4280,14 +4233,13 @@ const UI = {
             'inputPrivateKey', 'inputWeatherApiKey', 'inputTheme', 'inputWeatherRefreshMinutes',
             'inputCountdownName', 'inputCountdownDate', 'inputBottomFontSize', 'inputBottomColor',
             'inputCourseFont', 'inputCourseFontSize', 'inputFontFamily', 'inputFontSizeScale',
-            'inputUiScale', 'inputMainWindowWidth', 'inputSettingsLockMode',
+            'inputUiScale', 'inputMainWindowWidth',
             'inputBottomOffset'
         ];
         const values = fields.map((key) => this.el[key]?.value ?? '');
         values.push(this.el.inputWeatherProvider?.value || 'qweather');
         values.push(this.el.inputAutoStart?.checked === true);
         values.push(this.el.inputSnapToTop?.checked === true);
-        values.push(this.pinInputRevision);
         values.push(this.getBottomAlign());
         values.push(
             this.el.displayProfileEdit?.value || '',
@@ -4306,30 +4258,21 @@ const UI = {
 
     markSettingsDirty() {
         this.syncSettingsActionButtons(true);
-        if (this.el.saveState && !this.settingsReadOnly) this.el.saveState.hidden = false;
+        if (this.el.saveState) this.el.saveState.hidden = false;
     },
 
-    /** 根据是否有未保存修改同步底部按钮可用状态；"保存并退出"始终保持可用。 */
+    
     syncSettingsActionButtons(dirty = null) {
-        const changed = this.settingsReadOnly
-            ? false
-            : (dirty === null ? this.getSettingsSnapshot() !== this.settingsSnapshot : dirty);
+        const changed = dirty === null ? this.getSettingsSnapshot() !== this.settingsSnapshot : dirty;
         if (this.el.btnSaveSettings) this.el.btnSaveSettings.disabled = false;
-        if (this.el.btnApplySettings) this.el.btnApplySettings.disabled = this.settingsReadOnly || !changed;
+        if (this.el.btnApplySettings) this.el.btnApplySettings.disabled = !changed;
         if (this.el.btnCancelSettings) this.el.btnCancelSettings.disabled = false;
     },
 
     bindSettingsDirtyTracking() {
         if (!this.el.viewSettings || this.settingsDirtyBound) return;
-        this.el.viewSettings.addEventListener('input', (event) => {
-            if ([this.el.inputSettingsLockPin, this.el.inputSettingsLockPinConfirm].includes(event.target)) {
-                this.pinInputRevision += 1;
-            }
-            this.markSettingsDirty();
-        });
-        this.el.viewSettings.addEventListener('change', (event) => {
-            this.markSettingsDirty();
-        });
+        this.el.viewSettings.addEventListener('input', () => this.markSettingsDirty());
+        this.el.viewSettings.addEventListener('change', () => this.markSettingsDirty());
         this.settingsDirtyBound = true;
     },
 
@@ -4358,6 +4301,8 @@ const UI = {
             }
             AppData.weather.apiHost = SecretVault.recall('weather:apiHost');
             AppData.weather.location = SecretVault.recall('weather:location');
+            this.renderDragLockState();
+            await this.setWindowDragRegion('main');
             TrayHost.scheduleUpdate();
         }, {
             module: 'config',
@@ -4372,12 +4317,10 @@ const UI = {
         const privateKeyInput = this.el.inputPrivateKey;
         if (privateKeyInput) privateKeyInput.value = '';
         if (EditData.weather?.jwtConfig) EditData.weather.jwtConfig.privateKey = '';
-        if (WINDOW_MODE === 'main') this.scheduleTrayUpdate();
         if (context.close !== false) {
             await this.closeSettings();
             if (WINDOW_MODE === 'main') await App.init();
         } else {
-            // 保持对话框打开时视窗尺寸可能变化，重新同步一下界面缩放与快照
             this.applyUiScale(AppData.uiScale);
             this.settingsSnapshot = this.getSettingsSnapshot();
             this.syncSettingsActionButtons();
@@ -4386,39 +4329,8 @@ const UI = {
         return autoStartError;
     },
 
-    /** 从表单回写 EditData；校验失败时返回 false。 */
+    
     async collectSettingsForm() {
-        const lockMode = this.el.inputSettingsLockMode.value || 'off';
-        const currentVerifier = EditData.settingsLock?.pinVerifier;
-        if (lockMode === 'pin') {
-            const pin = this.el.inputSettingsLockPin.value;
-            const confirmation = this.el.inputSettingsLockPinConfirm.value;
-            let pinVerifier = currentVerifier;
-            if (pin || confirmation) {
-                if (pin !== confirmation) {
-                    await Dialog.alert('两次输入的 PIN 不一致。', '无法保存', 'warning');
-                    return false;
-                }
-                if (pin.trim().length < 6 || pin.length > 64) {
-                    await Dialog.alert('PIN 须为 6 到 64 个字符。', 'PIN 无效', 'warning');
-                    return false;
-                }
-                try {
-                    pinVerifier = await SettingsLock.createVerifier(pin);
-                } catch (error) {
-                    void Logger.warn('设置 PIN 生成失败', { module: 'settings-lock', action: 'create-pin' }, error);
-                    await Dialog.alert('无法安全设置 PIN，请检查运行环境后重试。', '设置失败', 'danger');
-                    return false;
-                }
-            }
-            if (!pinVerifier) {
-                await Dialog.alert('请设置至少 6 个字符的 PIN。', '需要设置 PIN', 'warning');
-                return false;
-            }
-            EditData.settingsLock = { mode: 'pin', pinVerifier };
-        } else {
-            EditData.settingsLock = { mode: lockMode };
-        }
         const provider = this.el.inputWeatherProvider.value || 'qweather';
         this.cacheWeatherProviderFields(provider);
         EditData.weather.provider = provider;
@@ -4466,7 +4378,7 @@ const UI = {
         return true;
     },
 
-    /** close=false 时只保存不退出，供“应用”按钮使用。 */
+    
     async saveSettings({ close = true } = {}) {
         if (!await this.collectSettingsForm()) return;
         try {
@@ -4490,7 +4402,6 @@ const UI = {
             editOption.textContent = profile.name;
             this.el.displayProfileEdit.appendChild(editOption);
         });
-        // 没有手动选择过方案时，默认定位到当前生效的方案
         if (!selectedId) {
             const activeId = this.activeDisplayProfile?.id || AppData.activeDisplayProfileId || '';
             if (profiles.some((profile) => profile.id === activeId)) this.el.displayProfileEdit.value = activeId;
@@ -4515,11 +4426,10 @@ const UI = {
         this.el.btnDeleteDisplayProfile.hidden = !profile;
         CustomSelect.refreshNativeSelect('input-display-profile-theme');
         CustomSelect.sync('input-display-profile-theme');
-        // 选择方案后立即按该方案预览主题，便于直接看到效果
         this.previewDisplayProfileTheme(profile?.theme);
     },
 
-    /** 在设置窗口内即时预览方案主题；传空则回退到配置中的主题。 */
+    
     previewDisplayProfileTheme(theme) {
         this.previewedProfileTheme = theme || EditData?.theme || 'default';
         UI.applyTheme(this.previewedProfileTheme);
@@ -4558,7 +4468,6 @@ const UI = {
             await Store.saveToRegistry(EditData);
             AppData.displayProfiles = JSON.parse(JSON.stringify(EditData.displayProfiles || []));
             this.settingsSnapshot = this.getSettingsSnapshot();
-            this.applySettingsReadOnly(this.getSettingsLockMode() === 'readonly');
             this.activeDisplayProfileKey = null;
             void Logger.info('显示方案已保存', { module: 'display', action: 'save-profile', context: { name } });
         } catch (error) {
@@ -4567,7 +4476,7 @@ const UI = {
         }
     },
 
-    /** 把当前方案参数直接应用到主界面并立即保存。 */
+    
     async applyDisplayProfile() {
         const config = {
             theme: this.el.inputDisplayProfileTheme.value,
@@ -4593,7 +4502,6 @@ const UI = {
             this.activeDisplayProfile = applied;
             AppData.activeDisplayProfileId = profile ? profile.id : '';
             this.settingsSnapshot = this.getSettingsSnapshot();
-            this.applySettingsReadOnly(this.getSettingsLockMode() === 'readonly');
             UI.activeDisplayProfileKey = null;
             UI.applyActiveDisplayProfile(true);
             void Logger.info('显示方案已应用', { module: 'display', action: 'apply-profile', context: { name: applied.name || '未命名' } });
@@ -4669,7 +4577,7 @@ const UI = {
         return CourseOverride.ensure(EditData.courseOverrides, CurrentOverrideDate, resolved);
     },
 
-    /** 切换单个科目的调课：开启后只影响今天，关闭则恢复常规课表。 */
+    
     toggleCourseOverride(courseIndex, enabled) {
         if (enabled && !CurrentOverrideDate) {
             const todayKey = Schedule.getDateKey(new Date());
@@ -4705,7 +4613,15 @@ const UI = {
             const label = removed?.courses?.[courseIndex]?.course || course.course || '未命名课程';
             if (removed?.courses?.[courseIndex]) removed.courses[courseIndex].overridden = false;
             const date = CurrentOverrideDate;
+            const undoExitedOverride = this.exitOverrideModeIfEmpty();
             this.showUndoToast(`已取消「${label}」的调课`, () => {
+                if (undoExitedOverride && !CurrentOverrideDate) {
+                    const resolved = Schedule.resolveCourses(date, { ...EditData, courseOverrides: {} });
+                    CurrentOverrideDate = date;
+                    CurrentEditDay = resolved.day;
+                    CurrentEditWeek = resolved.week;
+                    CourseOverride.ensure(EditData.courseOverrides, date, { courses: JSON.parse(JSON.stringify(resolved.courses || [])) });
+                }
                 if (EditData.courseOverrides?.[date]?.courses?.[courseIndex]) {
                     EditData.courseOverrides[date].courses[courseIndex].overridden = previous !== false;
                 }
@@ -4715,6 +4631,19 @@ const UI = {
         }
         this.renderCourseList();
         this.markSettingsDirty();
+    },
+
+    exitOverrideModeIfEmpty() {
+        if (!CurrentOverrideDate) return false;
+        const override = this.getSelectedCourseOverride();
+        const hasAdjusted = (override?.courses || []).some((course) => course?.overridden === true);
+        if (hasAdjusted) return false;
+        CourseOverride.remove(EditData.courseOverrides, CurrentOverrideDate);
+        CurrentOverrideDate = '';
+        CurrentEditCourseIndex = null;
+        this.renderDaySelector();
+        this.renderCourseCycleSelector();
+        return true;
     },
 
     renderCourseModeControls() {
@@ -4808,7 +4737,6 @@ const UI = {
         this.renderCourseList();
     },
 
-    /** 折叠/展开"更多设置"面板（课表设置与课程名称）。 */
     toggleCourseMore(force) {
         const panel = this.el?.courseMorePanel;
         if (!panel) return;
@@ -4817,7 +4745,7 @@ const UI = {
         this.el.btnCourseMore?.setAttribute('aria-expanded', next ? 'true' : 'false');
     },
 
-    createCourseEditForm(course, courseIndex) {
+    createCourseEditForm(course, courseIndex, replacedCourse = null) {
         const form = document.createElement('div');
         form.className = 'course-editor-form';
         const subjectMenu = document.createElement('details');
@@ -4889,6 +4817,8 @@ const UI = {
         editorHint.className = 'course-editor-hint';
         editorHint.textContent = '选择课程名称；拖动时间滑块调整时间，最后保存设置';
         form.append(subjectMenu, editorHint);
+        const replacedLabel = this.createReplacedCourseLabel(replacedCourse);
+        if (replacedLabel) form.insertBefore(replacedLabel, editorHint);
         return form;
     },
 
@@ -4993,7 +4923,6 @@ const UI = {
         button.setAttribute('role', 'switch');
         button.setAttribute('aria-checked', course.overridden === true ? 'true' : 'false');
         button.setAttribute('aria-label', '临时调课');
-        button.disabled = this.settingsReadOnly === true;
         const track = document.createElement('span');
         track.className = 'course-override-switch-track';
         const knob = document.createElement('span');
@@ -5003,14 +4932,22 @@ const UI = {
         button.addEventListener('click', (event) => {
             event.stopPropagation();
             if (button.disabled) return;
+            this.playOverrideSwitchAnimation(button);
             this.toggleCourseOverride(index, button.getAttribute('aria-checked') !== 'true');
         });
         wrapper.appendChild(button);
         return wrapper;
     },
 
+    playOverrideSwitchAnimation(button) {
+        button.classList.remove('is-switching');
+        void button.offsetWidth;
+        button.classList.add('is-switching');
+        setTimeout(() => button.classList.remove('is-switching'), 260);
+    },
+
     
-    /** 课程名改选后立即收起下拉、刷新触发文案与卡片，并保留其他行编辑态。 */
+    
     applyCourseSubjectChange(courseIndex, course, previous) {
         const menu = document.getElementById(`course-subject-menu-${courseIndex}`);
         const trigger = menu?.querySelector('.course-subject-menu-trigger');
@@ -5077,6 +5014,27 @@ const UI = {
         setTimeout(() => toast.remove(), 5000);
     },
 
+    createTimelineOriginalHint(course, current = null) {
+        if (!course) return null;
+        if (current) {
+            const timeSame = (course.start || '') === (current.start || '') && (course.end || '') === (current.end || '');
+            if (timeSame && (course.course || '') === (current.course || '')) return null;
+        }
+        const hint = document.createElement('div');
+        hint.className = 'time-node-original';
+        hint.textContent = course.start || '--:--';
+        hint.title = `原课程：${course.start || '--:--'}-${course.end || '--:--'} ${course.course || '无'}`;
+        return hint;
+    },
+
+    createTimelineOverrideTag() {
+        const tag = document.createElement('span');
+        tag.className = 'time-node-override-tag';
+        tag.textContent = '调课';
+        tag.title = '调课课程';
+        return tag;
+    },
+
     createAdjustedTag() {
         const tag = document.createElement('span');
         tag.className = 'course-adjusted-tag';
@@ -5086,25 +5044,40 @@ const UI = {
         return tag;
     },
 
-    courseKey(course) {
-        return JSON.stringify([course.start || '', course.end || '', course.course || '']);
+    // 调课卡片上并排显示的原课程（删除线）
+    createReplacedCourseLabel(course) {
+        if (!course) return null;
+        const label = document.createElement('span');
+        label.className = 'course-replaced-label';
+        label.textContent = `${course.course || '未设置课程'} ${course.start || '--:--'}–${course.end || '--:--'}`;
+        label.title = `原课程：${course.course || '未设置课程'} ${course.start || '--:--'}–${course.end || '--:--'}`;
+        return label;
     },
 
-    buildRegularCourseKeySet() {
+    buildRegularCourses() {
         if (!CurrentOverrideDate) return null;
-        const regularCourses = Schedule.resolveCourses(CurrentOverrideDate, { ...EditData, courseOverrides: {} }).courses || [];
-        const counts = new Map();
-        regularCourses.forEach((course) => {
-            const key = this.courseKey(course);
-            counts.set(key, (counts.get(key) || 0) + 1);
+        return Schedule.resolveCourses(CurrentOverrideDate, { ...EditData, courseOverrides: {} }).courses || [];
+    },
+
+    // 将被替换的原课程按调课项顺序映射到索引
+    mapReplacedCourses(courses, adjustedFlags, regularCourses) {
+        const map = new Map();
+        if (!adjustedFlags || !adjustedFlags.some(Boolean)) return map;
+        const queue = CourseOverride.unmatchedRegular(courses, regularCourses)
+            .slice()
+            .sort((a, b) => String(a.start || '').localeCompare(String(b.start || '')));
+        adjustedFlags.forEach((isAdjusted, index) => {
+            if (isAdjusted && queue.length) map.set(index, queue.shift());
         });
-        return counts;
+        return map;
     },
 
     renderCourseList() {
         this.el.courseList.innerHTML = '';
         const courses = this.getEditCoursesForDay(CurrentEditDay);
-        const regularKeys = this.buildRegularCourseKeySet();
+        const regularCourses = this.buildRegularCourses();
+        const adjustedFlags = regularCourses ? CourseOverride.diff(courses || [], regularCourses) : null;
+        const replacedMap = regularCourses ? this.mapReplacedCourses(courses || [], adjustedFlags, regularCourses) : new Map();
         this.renderCourseModeControls();
         this.el.btnAddCourse.disabled = !courses;
         if (courses) this.bulkSelected = CourseBulk.prune(this.bulkSelected, courses.length);
@@ -5122,7 +5095,7 @@ const UI = {
         if (!courses?.length) {
             const emptyState = document.createElement('div');
             emptyState.className = 'course-empty-state';
-            emptyState.innerHTML = '<b>本日暂无课程</b><span>点击“添加课程”开始安排今天的课表。</span>';
+            emptyState.innerHTML = '<b>本日暂无课程</b><span>点击“添加课程”开始安排今天的课表</span>';
             this.el.courseList.appendChild(emptyState);
             return;
         }
@@ -5223,14 +5196,6 @@ const UI = {
                     endLabel.classList.toggle('active', target === 'end');
                 };
 
-                const presetButtons = [];
-                const syncPresets = () => {
-                    const duration = endMinutes - startMinutes;
-                    presetButtons.forEach(({ button, minutes }) => {
-                        button.classList.toggle('active', minutes === duration);
-                    });
-                };
-
                 const updateRange = (activeThumb = null) => {
                     startMinutes = Math.max(MIN_COURSE_TIME, Math.min(startMinutes, endMinutes - COURSE_TIME_STEP));
                     endMinutes = Math.min(MAX_COURSE_TIME, Math.max(endMinutes, startMinutes + COURSE_TIME_STEP));
@@ -5253,16 +5218,8 @@ const UI = {
                     endThumb.setAttribute('aria-valuetext', endTime);
                     courses[index].start = startTime;
                     courses[index].end = endTime;
-                    syncPresets();
                     if (activeThumb) activeThumb.focus({ preventScroll: true });
                     this.markSettingsDirty();
-                };
-
-                const stepTime = (target, step) => {
-                    if (target === 'start') startMinutes = clampStart(startMinutes + step);
-                    else endMinutes = clampEnd(endMinutes + step);
-                    setActiveTarget(target);
-                    updateRange(target === 'start' ? startThumb : endThumb);
                 };
 
                 const updateThumbFromPointer = (thumb, event) => {
@@ -5294,7 +5251,6 @@ const UI = {
                         const rect = track.getBoundingClientRect();
                         const ratio = Math.max(0, Math.min(1, (dragStartX - rect.left) / rect.width));
                         const startPosMinutes = snapMinutes(MIN_COURSE_TIME + ratio * (MAX_COURSE_TIME - MIN_COURSE_TIME));
-                        // 两个滑块重叠时用纯函数判定拖动目标，避免抓错
                         const target = TimeRange.pickThumb({
                             pointerMinutes: startPosMinutes,
                             startMinutes,
@@ -5339,66 +5295,6 @@ const UI = {
                 updateRange();
                 group.append(labels, track);
 
-                const actions = document.createElement('div');
-                actions.className = 'course-time-actions';
-
-                const makeStepperRow = (target, title) => {
-                    const row = document.createElement('div');
-                    row.className = 'course-time-steppers';
-                    const caption = document.createElement('span');
-                    caption.className = 'course-time-step-title';
-                    caption.textContent = title;
-                    row.appendChild(caption);
-                    [
-                        { text: '-10', step: -COURSE_TIME_STEP * 2, label: '向前 10 分钟' },
-                        { text: '-5', step: -COURSE_TIME_STEP, label: '向前 5 分钟' },
-                        { text: '+5', step: COURSE_TIME_STEP, label: '向后 5 分钟' },
-                        { text: '+10', step: COURSE_TIME_STEP * 2, label: '向后 10 分钟' }
-                    ].forEach(({ text, step, label }) => {
-                        const button = document.createElement('button');
-                        button.type = 'button';
-                        button.className = 'course-time-stepper';
-                        button.textContent = text;
-                        button.title = `${title}${label}`;
-                        button.setAttribute('aria-label', `${title}${label}`);
-                        button.addEventListener('click', (event) => {
-                            event.stopPropagation();
-                            stepTime(target, step);
-                        });
-                        row.appendChild(button);
-                    });
-                    return row;
-                };
-
-                const steppers = document.createElement('div');
-                steppers.className = 'course-time-stepper-group';
-                steppers.append(makeStepperRow('start', '开始时间'), makeStepperRow('end', '结束时间'));
-
-                const presets = document.createElement('div');
-                presets.className = 'course-time-presets';
-                const presetTitle = document.createElement('span');
-                presetTitle.className = 'course-time-step-title';
-                presetTitle.textContent = '快捷时长';
-                presets.appendChild(presetTitle);
-                [40, 45, 50].forEach((duration) => {
-                    const button = document.createElement('button');
-                    button.type = 'button';
-                    button.className = 'course-time-preset';
-                    button.textContent = `${duration}分钟`;
-                    button.title = `结束时间设为开始时间 + ${duration} 分钟`;
-                    button.addEventListener('click', (event) => {
-                        event.stopPropagation();
-                        endMinutes = clampEnd(startMinutes + duration);
-                        setActiveTarget('end');
-                        updateRange(endThumb);
-                    });
-                    presetButtons.push({ button, minutes: duration });
-                    presets.appendChild(button);
-                });
-
-                actions.append(steppers, presets);
-                group.appendChild(actions);
-
                 startLabel.addEventListener('click', (event) => {
                     event.stopPropagation();
                     setActiveTarget('start');
@@ -5408,7 +5304,6 @@ const UI = {
                     setActiveTarget('end');
                 });
 
-                // 点击时间数字可直接输入，比拖拽更精准
                 const bindTimeInput = (label, isStart) => {
                     const valueEl = label.querySelector('b');
                     if (!valueEl) return;
@@ -5463,13 +5358,7 @@ const UI = {
             subjectPanel.className = 'course-subject-panel';
             const [btnDelete] = this.createCourseActionButtons(course, index);
 
-            let isAdjusted = false;
-            if (regularKeys) {
-                const key = this.courseKey(course);
-                const matched = regularKeys.get(key) || 0;
-                if (matched > 0) regularKeys.set(key, matched - 1);
-                else isAdjusted = true;
-            }
+            let isAdjusted = Boolean(adjustedFlags?.[index]);
             if (isAdjusted) row.classList.add('is-adjusted');
 
             const timePanel = document.createElement('div');
@@ -5477,7 +5366,9 @@ const UI = {
             if (timeRangeEditor) timePanel.appendChild(timeRangeEditor);
 
             if (CurrentEditCourseIndex === index) {
-                row.append(this.createCourseEditForm(course, index), timePanel, this.createCourseOverrideToggle(course, index), btnDelete);
+                const replaced = replacedMap.get(index);
+                const editForm = this.createCourseEditForm(course, index, replaced);
+                row.append(editForm, timePanel, this.createCourseOverrideToggle(course, index), btnDelete);
                 if (isAdjusted) row.appendChild(this.createAdjustedTag());
                 this.el.courseList.appendChild(row);
                 return;
@@ -5521,9 +5412,10 @@ const UI = {
                     this.renderCourseList();
                 });
                 if (isAdjusted) {
-                    // 课程名与"调课"标签同行，标签紧跟名称右侧
                     const header = document.createElement('div');
                     header.className = 'course-subject-header';
+                    const replacedLabel = this.createReplacedCourseLabel(replacedMap.get(index));
+                    if (replacedLabel) header.appendChild(replacedLabel);
                     header.append(compactName, this.createAdjustedTag());
                     subjectPanel.append(header);
                 } else {
@@ -5603,7 +5495,19 @@ const UI = {
     timelineSignature: null,
     renderTimeline(courses, override = null, regularCourses = []) {
         const now = new Date();
-        const courseSignature = JSON.stringify({ courses: courses || [], override: Boolean(override) });
+        const adjustedFlags = override ? CourseOverride.diff(courses, regularCourses) : null;
+        const replacedCourses = override && adjustedFlags?.some(Boolean)
+            ? CourseOverride.unmatchedRegular(courses, regularCourses)
+            : [];
+        // 按调课项出现的顺序，依次配对被替换的原课程
+        const replacedByIndex = new Map();
+        if (replacedCourses.length) {
+            const queue = replacedCourses.slice().sort((a, b) => String(a.start || '').localeCompare(String(b.start || '')));
+            adjustedFlags.forEach((isAdjusted, index) => {
+                if (isAdjusted && queue.length) replacedByIndex.set(index, queue.shift());
+            });
+        }
+        const courseSignature = JSON.stringify({ courses: courses || [], override: Boolean(override), adjusted: adjustedFlags, replaced: replacedCourses });
         const courseChanged = this.timelineSignature !== courseSignature;
         if (courseChanged) {
             this.timelineSignature = courseSignature;
@@ -5620,13 +5524,6 @@ const UI = {
             return;
         }
 
-        const regularCourseCounts = new Map();
-        if (override) {
-            regularCourses.forEach((course) => {
-                const key = JSON.stringify([course.start || '', course.end || '', course.course || '']);
-                regularCourseCounts.set(key, (regularCourseCounts.get(key) || 0) + 1);
-            });
-        }
         courses.forEach((item, index) => {
             if (!item.start || !item.end) return;
             const [sH, sM] = item.start.split(':').map(Number);
@@ -5659,10 +5556,7 @@ const UI = {
                 ? `${item.start}-${String(actualEndTime.getHours()).padStart(2, '0')}:${String(actualEndTime.getMinutes()).padStart(2, '0')}`
                 : item.start;
             const previousStatus = el.dataset.status || '';
-            const courseKey = JSON.stringify([item.start || '', item.end || '', item.course || '']);
-            const matchingRegularCount = regularCourseCounts.get(courseKey) || 0;
-            if (matchingRegularCount > 0) regularCourseCounts.set(courseKey, matchingRegularCount - 1);
-            const isAdjustedCourse = Boolean(override) && matchingRegularCount === 0;
+            const isAdjustedCourse = Boolean(adjustedFlags?.[index]);
             el.className = `time-node ${statusClass}${isAdjustedCourse ? ' override-course' : ''}`;
             el.dataset.status = statusClass;
             el.setAttribute('aria-current', statusClass === 'now' || statusClass === 'ending' ? 'true' : 'false');
@@ -5675,15 +5569,38 @@ const UI = {
                 time.textContent = displayTime;
                 const name = document.createElement('div');
                 name.className = 'name';
-                name.textContent = displayName;
+                const nameText = document.createElement('span');
+                nameText.className = 'name-text';
+                nameText.textContent = displayName;
+                name.appendChild(nameText);
                 name.title = item.note ? `${displayName}\n${item.note}` : displayName;
+                if (isAdjustedCourse) name.appendChild(this.createTimelineOverrideTag());
+                const replaced = isAdjustedCourse ? replacedByIndex.get(index) : null;
+                const hintEl = replaced ? this.createTimelineOriginalHint(replaced, item) : null;
+                if (hintEl) name.insertBefore(hintEl, name.firstChild);
                 el.append(dot, time, name);
                 this.el.timeline.appendChild(el);
             } else {
                 el.querySelector('.time').textContent = displayTime;
                 const nameEl = el.querySelector('.name');
-                nameEl.textContent = displayName;
+                const nameTextEl = nameEl.querySelector('.name-text');
+                if (nameTextEl) nameTextEl.textContent = displayName;
+                else nameEl.textContent = displayName;
                 nameEl.title = item.note ? `${displayName}\n${item.note}` : displayName;
+                let tag = nameEl.querySelector('.time-node-override-tag');
+                if (isAdjustedCourse && !tag) {
+                    tag = this.createTimelineOverrideTag();
+                    nameEl.appendChild(tag);
+                }
+                if (!isAdjustedCourse && tag) tag.remove();
+                const previousHint = nameEl.querySelector('.time-node-original');
+                const nextHint = isAdjustedCourse ? replacedByIndex.get(index) : null;
+                const hintEl = nextHint ? this.createTimelineOriginalHint(nextHint, item) : null;
+                if (!hintEl && previousHint) previousHint.remove();
+                if (hintEl) {
+                    if (previousHint) previousHint.replaceWith(hintEl);
+                    else nameEl.insertBefore(hintEl, nameEl.firstChild);
+                }
                 if (previousStatus !== statusClass && ['now', 'ending', 'done'].includes(statusClass)) {
                     el.classList.remove('course-state-entered');
                     void el.offsetWidth;
@@ -5780,6 +5697,8 @@ const App = {
             );
             UI.applyFontStyles();
             UI.applyActiveDisplayProfile(true);
+            UI.renderDragLockState();
+            await UI.setWindowDragRegion(WINDOW_MODE === 'main' ? 'main' : 'settings');
             await UI.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
             TrayHost.scheduleUpdate();
             this.refreshCourses();
@@ -5796,15 +5715,6 @@ const App = {
         this.childEventsBound = true;
         await Neutralino.events.on('cb:config-updated', async () => {
             await this.reloadConfigIfChanged(true);
-        });
-        await Neutralino.events.on('cb:tray-request', async (event) => {
-            // 子窗口没有托盘管道信息，统一转给主窗口下发
-            if (WINDOW_MODE !== 'main') {
-                await WindowManager.broadcast('cb:tray-request', event?.detail || {});
-                return;
-            }
-            const command = String(event?.detail?.command || '');
-            if (command) await TrayHost.sendPipe(command);
         });
         await Neutralino.events.on('cb:open-settings', async (event) => {
             const tab = event?.detail?.tab || 'weather';
@@ -5827,10 +5737,8 @@ const App = {
             UI.activeDisplayProfileKey = null;
             UI.applyFontStyles();
             UI.applyActiveDisplayProfile(true);
-            if (!this.trayInitialized) {
-                await UI.initTray();
-                this.trayInitialized = UI.trayBound;
-            }
+            await UI.initTray();
+            this.trayInitialized = UI.trayBound;
             this.refreshCourses();
             UI.renderCustomBottomInfo();
             this.startRefreshTimers();
@@ -5845,7 +5753,6 @@ const App = {
         }
     },
 
-    /** 首个内容与窗口尺寸就绪后再显示窗口，避免看到空白或中间态。 */
     revealMainWindow() {
         UI.revealBootView();
         if (UI.windowVisible) return;
@@ -5891,10 +5798,11 @@ const App = {
         this.shuttingDown = true;
         this.shutdownPromise = (async () => {
             void Logger.info('开始退出应用', { module: 'lifecycle', action: 'shutdown-start', context: { source } });
+            // 先收起可能遮挡窗口的模态层，避免退出流程被未决对话框悬挂
+            try { Dialog.close(null); } catch (error) { }
             UI.stopClock();
             clearInterval(this.courseRefreshTimer);
             clearInterval(this.weatherRefreshTimer);
-            clearTimeout(UI.trayUpdateTimer);
             clearTimeout(UI.fitWidthTimer);
             clearTimeout(UI.weatherRemeasureTimer);
             UI.windowTransitionToken += 1;
@@ -5956,7 +5864,6 @@ window.onload = async () => {
         UI.applyFontStyles();
         UI.applyTheme(UI.getEffectiveDisplayConfig().theme);
         if (WINDOW_MODE === 'settings') {
-            UI.embeddedSettings = true;
             const opened = await UI.openSettings(null, { tab: WINDOW_PARAMS.get('tab') || null });
             UI.revealBootView();
             if (opened === false) await WindowManager.closeSelf();

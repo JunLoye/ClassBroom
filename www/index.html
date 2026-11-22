@@ -192,12 +192,36 @@
   .time-node .time { font-family: var(--font-mono); font-size: calc(11px * var(--fs-scale)); color: var(--text-sub); font-weight: 700; margin-top: 2px; }
   .time-node .name {
     font-size: calc(var(--course-name-size, 15px) * var(--fs-scale)); color: var(--text-main);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    width: 100%; text-align: center; font-weight: 800;
+    white-space: nowrap; overflow: visible; text-overflow: clip;
+    width: 100%; display: flex; align-items: center; justify-content: center; gap: 3px;
+    font-weight: 800;
     font-family: var(--course-name-font, var(--font-sans));
     line-height: 1.15;
   }
+  .time-node .name-text {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .time-node .name:has(.time-node-original) .name-text { flex: 0 1 auto; }
+  .time-node .name:has(.time-node-original) .time-node-original { flex: 0 0 auto; }
   .time-node.override-course .name { font-style: italic; }
+  .time-node-override-tag {
+    flex: 0 0 auto; padding: 0 4px; border-radius: 3px;
+    background: color-mix(in srgb, var(--accent-orange) 16%, transparent);
+    color: var(--accent-orange); font-size: calc(9px * var(--fs-scale)); font-style: normal; font-weight: 800;
+    line-height: 1.5; white-space: nowrap; pointer-events: none;
+    animation: override-tag-in 300ms ease-out both;
+  }
+  @keyframes override-tag-in {
+    from { opacity: 0; transform: translateX(-3px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  .time-node-original {
+    flex: 0 0 auto; max-width: 4.6em; padding: 0 4px; border-radius: 3px;
+    background: color-mix(in srgb, var(--text-muted) 10%, transparent);
+    color: var(--text-muted); font-size: calc(9px * var(--fs-scale)); font-weight: 700;
+    line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    text-decoration: line-through; text-decoration-thickness: 1px;
+  }
   
   body.measuring-width .time-node .name,
   body.measuring-width .weather-info .desc,
@@ -426,11 +450,27 @@
   .update-meta-line { color: var(--text-sub); font-size: 12px; line-height: 1.7; }
   .update-meta-line b { color: var(--text-main); font-family: var(--font-mono); }
   .update-notes {
-    max-height: 220px; overflow: auto; margin: 0; padding: 10px 12px;
+    max-height: 240px; overflow: auto; margin: 0; padding: 10px 12px;
     border: 1px solid var(--border-light); border-radius: 8px; background: var(--bg-app);
-    color: var(--text-sub); font-family: var(--font-mono); font-size: 12px;
-    line-height: 1.6; white-space: pre-wrap; word-break: break-word;
+    color: var(--text-sub); font-size: 12px; line-height: 1.7; word-break: break-word;
   }
+  .update-notes > :first-child { margin-top: 0; }
+  .update-notes > :last-child { margin-bottom: 0; }
+  .update-notes h3, .update-notes h4, .update-notes h5 { margin: 10px 0 4px; color: var(--text-main); font-size: 12.5px; font-weight: 800; }
+  .update-notes p { margin: 4px 0; }
+  .update-notes ul, .update-notes ol { margin: 4px 0; padding-left: 18px; }
+  .update-notes li { margin: 2px 0; }
+  .update-notes code { padding: 1px 4px; border-radius: 4px; background: var(--bg-card); color: var(--text-main); font-family: var(--font-mono); font-size: 11.5px; }
+  .update-notes pre { margin: 6px 0; padding: 8px 10px; border-radius: 6px; background: var(--bg-card); overflow-x: auto; }
+  .update-notes pre code { padding: 0; background: none; }
+  .update-notes a { color: var(--accent-cyan); text-decoration: none; word-break: break-all; }
+  .update-notes a:hover { text-decoration: underline; }
+  .update-progress[hidden] { display: none; }
+  .update-progress-track { height: 6px; border-radius: 3px; background: var(--border-light); overflow: hidden; }
+  .update-progress-bar { width: 0; height: 100%; border-radius: 3px; background: var(--accent-cyan); transition: width 0.2s ease; }
+  .update-progress-bar.is-indeterminate { animation: update-progress-pulse 1.1s ease-in-out infinite; }
+  @keyframes update-progress-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .update-progress-text { margin-top: 4px; color: var(--text-muted); font-size: 11px; }
   .placeholder-help { color: var(--text-muted); font-size: calc(12px * var(--fs-scale)); line-height: 1.7; }
   .placeholder-details { margin-top: 8px; border: 1px solid var(--border-light); border-radius: 8px; background: var(--bg-card); }
   .placeholder-details summary { min-height: 44px; padding: 12px 14px; cursor: pointer; font-size: calc(13px * var(--fs-scale)); font-weight: 800; color: var(--text-main); }
@@ -991,6 +1031,31 @@
   .course-override-switch[aria-checked="true"] .course-override-switch-knob { transform: translateX(14px); background: var(--accent-orange); }
   .course-override-switch:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent-orange) 55%, transparent); outline-offset: 2px; border-radius: 6px; }
   .course-override-switch:disabled { opacity: 0.45; cursor: not-allowed; }
+  .course-override-switch[aria-checked="true"] .course-override-switch-knob { animation: override-knob-on 280ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+  .course-override-switch[aria-checked="false"] .course-override-switch-knob { animation: override-knob-off 260ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+  .course-override-switch.is-switching { animation: override-label-pop 260ms ease-out; }
+  .course-override-switch[aria-checked="true"] .course-override-switch-track::after {
+    content: ''; position: absolute; inset: 0; border-radius: inherit;
+    background: radial-gradient(circle, color-mix(in srgb, var(--accent-orange) 65%, transparent), transparent 70%);
+    animation: override-track-ripple 420ms ease-out forwards;
+  }
+  @keyframes override-knob-on {
+    0% { transform: translateX(0) scale(1); }
+    55% { transform: translateX(15px) scale(1.28); }
+    100% { transform: translateX(14px) scale(1); }
+  }
+  @keyframes override-knob-off {
+    0% { transform: translateX(14px) scale(1); }
+    55% { transform: translateX(-1px) scale(1.22); }
+    100% { transform: translateX(0) scale(1); }
+  }
+  @keyframes override-label-pop { 0% { transform: scale(1); } 45% { transform: scale(1.06); } 100% { transform: scale(1); } }
+  @keyframes override-track-ripple { 0% { opacity: 0.75; transform: scale(0.6); } 100% { opacity: 0; transform: scale(1.9); } }
+  @media (prefers-reduced-motion: reduce) {
+    .course-override-switch[aria-checked] .course-override-switch-knob,
+    .course-override-switch.is-switching,
+    .course-override-switch[aria-checked="true"] .course-override-switch-track::after { animation: none; }
+  }
   .btn-course-action { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: var(--control-height); min-height: var(--control-height); padding: 0 10px; border: 1px solid var(--border-light); border-radius: var(--control-radius); background: var(--bg-card); color: var(--text-sub); font-size: calc(11px * var(--fs-scale)); font-weight: 700; cursor: pointer; }
   .btn-course-action:hover { border-color: var(--accent-cyan); color: var(--accent-cyan); }
   .course-empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 140px; border: 1px dashed var(--border-light); border-radius: 10px; color: var(--text-muted); text-align: center; }
@@ -1004,6 +1069,12 @@
   .course-name-summary { min-width: 0; font-size: calc(16px * var(--fs-scale)); font-weight: 800; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
   .course-subject-header { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .course-subject-header .course-name-summary { flex: 0 1 auto; }
+  .course-replaced-label {
+    flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--text-muted); font-size: calc(12px * var(--fs-scale)); font-weight: 700;
+    text-decoration: line-through; text-decoration-thickness: 1px;
+    font-family: var(--font-mono); opacity: 0.85;
+  }
   .course-time-summary { min-width: 0; margin-top: 2px; white-space: nowrap; font-family: var(--font-mono); font-size: calc(12px * var(--fs-scale)); font-weight: 700; color: var(--text-muted); cursor: pointer; }
   .course-item .course-name-summary { overflow: hidden; text-overflow: ellipsis; }
   .course-item > .btn-delete { opacity: 0; transition: opacity 120ms ease; }
@@ -1066,19 +1137,6 @@
   .course-time-range-thumb.end:active::after,
   .course-time-range-thumb.end:focus-visible::after { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent-green, #059669) 24%, transparent); }
 
-  .course-time-actions { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-  .course-time-stepper-group { display: flex; flex-direction: column; gap: 5px; }
-  .course-time-steppers { display: flex; align-items: center; gap: 3px; padding: 2px 5px; border-radius: 999px; background: var(--bg-app); }
-  .course-time-step-title { min-width: 52px; color: var(--text-sub); font-size: calc(10px * var(--fs-scale)); font-weight: 700; white-space: nowrap; }
-  .course-time-steppers .course-time-step-title { padding-left: 3px; }
-  .course-time-stepper { width: 32px; height: 24px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-light); border-radius: 5px; background: var(--bg-card); color: var(--text-main); font-size: calc(11px * var(--fs-scale)); font-weight: 800; font-family: var(--font-mono); cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
-  .course-time-stepper:hover { border-color: var(--accent-cyan); color: var(--accent-cyan); }
-  .course-time-stepper:active { background: color-mix(in srgb, var(--accent-cyan) 12%, var(--bg-card)); }
-  .course-time-presets { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-  .course-time-preset.active { border-color: var(--accent-cyan); background: var(--accent-cyan); color: #fff; }
-  .course-time-preset { height: var(--control-height); min-height: var(--control-height); padding: 0 10px; border: 1px solid var(--border-light); border-radius: var(--control-radius); background: var(--bg-card); color: var(--text-sub); font-size: calc(12px * var(--fs-scale)); font-weight: 700; cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent; }
-  .course-time-preset:hover { border-color: var(--accent-cyan); color: var(--accent-cyan); }
-  .course-time-preset:active { background: color-mix(in srgb, var(--accent-cyan) 12%, var(--bg-card)); }
   .btn-delete { background: color-mix(in srgb, var(--text-muted) 8%, transparent); color: var(--text-muted); border: none; width: var(--control-height); height: var(--control-height); min-height: var(--control-height); border-radius: var(--control-radius); font-size: 20px; display: flex; justify-content: center; align-items: center; cursor: pointer; flex-shrink: 0; }
   .btn-delete:hover { background: color-mix(in srgb, var(--accent-red) 12%, transparent); color: var(--accent-red); }
   .day-btn { min-height: var(--control-height); min-width: 52px; }
@@ -1251,7 +1309,6 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
           </button>
           <div class="settings-more-menu" id="settings-more-menu" role="menu" hidden>
-            <button id="btn-settings-unlock" class="settings-more-item" type="button" role="menuitem" hidden>解锁编辑</button>
             <label class="settings-more-item switch-row" role="menuitem">
               <input id="input-autostart" type="checkbox">开机自启
             </label>
@@ -1270,31 +1327,6 @@
 
     <div class="settings-body" autocomplete="off">
       <div class="tab-content active" id="tab-main">
-        <section class="settings-section">
-          <h3 class="settings-section-title">设置保护</h3>
-          <div class="settings-section-body">
-            <div class="form-group">
-              <label for="input-settings-lock-mode">进入设置时</label>
-              <select id="input-settings-lock-mode">
-                <option value="off">不锁定</option>
-                <option value="readonly">以只读方式打开</option>
-                <option value="pin">输入 PIN 后打开</option>
-              </select>
-            </div>
-            <div id="settings-lock-pin-fields" class="form-row" hidden>
-              <div class="form-group col">
-                <label for="input-settings-lock-pin">新 PIN（至少 6 位）</label>
-                <input id="input-settings-lock-pin" type="password" autocomplete="new-password" maxlength="64">
-              </div>
-              <div class="form-group col">
-                <label for="input-settings-lock-pin-confirm">再次输入 PIN</label>
-                <input id="input-settings-lock-pin-confirm" type="password" autocomplete="new-password" maxlength="64">
-              </div>
-            </div>
-            <div class="switch-hint">只读模式可从顶部解锁编辑；PIN 每次进入设置时验证。PIN 仅用于防止误操作，不代替 Windows 账户密码</div>
-          </div>
-        </section>
-
         <section class="settings-section">
           <h3 class="settings-section-title">窗口与界面</h3>
           <div class="settings-section-body">
@@ -1609,13 +1641,6 @@
                 <button type="button" class="placeholder-token" data-placeholder="{daysTo:2027-06-07}" title="距指定日期的天数">{daysTo:日期}</button>
               </div>
             </div>
-            <div class="placeholder-group">
-              <h4>其他</h4>
-              <div class="placeholder-chips">
-                <button type="button" class="placeholder-token" data-placeholder="{appName}" title="应用名称">{appName}</button>
-                <button type="button" class="placeholder-token" data-placeholder="{version}" title="应用版本号">{version}</button>
-              </div>
-            </div>
           </div>
               <p class="placeholder-example">示例：<code>距{targetName}还有{daysTo}天</code></p>
           </details>
@@ -1631,7 +1656,7 @@
               <dt>名称</dt><dd>ClassBroom</dd>
               <dt>版本</dt><dd id="about-version">--</dd>
               <dt>应用 ID</dt><dd>com.junloye.classbroom</dd>
-              <dt>说明</dt><dd>轻量级课程与天气桌面挂件</dd>
+              <dt>说明</dt><dd>轻量级课程桌面挂件</dd>
             </dl>
           </div>
         </section>
@@ -1660,9 +1685,7 @@
 
   <script src="js/neutralino.js"></script>
   <script src="js/schedule.js"></script>
-  <script src="js/tray-sync.js"></script>
   <script src="js/display-settings.js"></script>
-  <script src="js/settings-lock.js"></script>
   <script src="js/release-selector.js"></script>
   <script src="js/course-override.js"></script>
   <script src="js/course-bulk.js"></script>

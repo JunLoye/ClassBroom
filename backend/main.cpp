@@ -7,15 +7,11 @@
 #include <winhttp.h>
 #include <wincrypt.h>
 
-#include "tray-core.h"
-
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "crypt32.lib")
 
-#ifndef CLASSBROOM_TRAY_HOST
 #pragma comment(linker, "/SUBSYSTEM:WINDOWS")
 #pragma comment(linker, "/ENTRY:mainCRTStartup")
-#endif
 
 std::wstring StringToWString(const std::string& str) {
     if (str.empty()) return std::wstring();
@@ -132,71 +128,6 @@ std::string JsonEscape(const std::string& text) {
     return out;
 }
 
-std::wstring JoinFsPath(const std::wstring& base, const std::wstring& name) {
-    if (base.empty()) return name;
-    const wchar_t last = base.back();
-    return last == L'\\' || last == L'/' ? base + name : base + L"\\" + name;
-}
-
-// 返回 exe 所在目录（而非完整路径），供托盘子进程推导图标与主程序位置
-std::wstring GetAppDirectory() {
-    std::vector<wchar_t> buffer(MAX_PATH);
-    for (;;) {
-        const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-        if (length == 0) return std::wstring();
-        if (length < buffer.size()) {
-            const std::wstring path(buffer.data(), length);
-            const size_t slash = path.find_last_of(L"\\/");
-            return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
-        }
-        buffer.resize(buffer.size() * 2);
-    }
-}
-
-std::wstring GetCommandLineArg(int argc, char* argv[], const char* name) {
-    const std::string prefix = std::string(name) + "=";
-    for (int i = 1; i < argc; ++i) {
-        const char* current = argv[i];
-        if (!current) continue;
-        std::string arg(current);
-        if (arg.rfind(prefix, 0) == 0) return StringToWString(arg.substr(prefix.size()));
-    }
-    return std::wstring();
-}
-
-int RunTray(int argc, char* argv[]) {
-    TrayOptions options;
-    options.stateFile = GetCommandLineArg(argc, argv, "--state");
-    options.iconPath = GetCommandLineArg(argc, argv, "--icon");
-    options.pipeName = GetCommandLineArg(argc, argv, "--pipe");
-    options.notifyFile = GetCommandLineArg(argc, argv, "--notify-file");
-    options.stateName = GetCommandLineArg(argc, argv, "--state-name");
-    options.appPath = GetCommandLineArg(argc, argv, "--app");
-    const std::wstring base = GetCommandLineArg(argc, argv, "--data");
-    const std::wstring appDir = GetAppDirectory();
-    const std::wstring workingDir = base.empty() ? appDir : base;
-    if (options.stateFile.empty()) options.stateFile = JoinFsPath(workingDir, L"tray-state.txt");
-    if (options.pipeName.empty()) options.pipeName = L"classbroom-tray";
-    if (options.stateName.empty()) options.stateName = L"classbroom-tray-state";
-    if (options.appPath.empty()) {
-        // Windows Explorer 会以自身为父进程，这里始终使用主程序所在目录的 exe
-        for (const wchar_t* name : { L"classbroom-win_x64.exe", L"classbroom.exe" }) {
-            const std::wstring candidate = JoinFsPath(appDir, name);
-            if (GetFileAttributesW(candidate.c_str()) != INVALID_FILE_ATTRIBUTES) { options.appPath = candidate; break; }
-        }
-    }
-    if (options.iconPath.empty()) {
-        for (const wchar_t* name : { L"tray.ico", L"app.ico" }) {
-            const std::wstring candidate = JoinFsPath(appDir, name);
-            if (GetFileAttributesW(candidate.c_str()) != INVALID_FILE_ATTRIBUTES) { options.iconPath = candidate; break; }
-        }
-    }
-
-    TrayHost host(std::move(options));
-    if (!host.start()) return 1;
-    return host.runUntilQuit();
-}
-
 int RunCrypto(const std::string& mode) {
     std::string input((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
     while (!input.empty() && (input.back() == '\n' || input.back() == '\r')) input.pop_back();
@@ -223,7 +154,6 @@ int main(int argc, char* argv[]) {
         if (argc >= 2) {
             std::string command = argv[1];
             if (command == "encrypt" || command == "decrypt") return RunCrypto(command);
-            if (command == "tray") return RunTray(argc, argv);
         }
 
         if (argc < 4) {
