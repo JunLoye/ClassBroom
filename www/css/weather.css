@@ -1,0 +1,209 @@
+.weather-container {
+  flex: 0 0 var(--block-weather);
+  width: var(--block-weather);
+  max-width: var(--block-weather);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 4px 0 8px;
+  border-left: 1px solid var(--border-light);
+  z-index: 15;
+  overflow: hidden;
+}
+.weather-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+.weather-icon {
+  color: var(--accent-cyan);
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.weather-icon svg {
+  width: 22px;
+  height: 22px;
+}
+.weather-temp {
+  font-family: var(--font-mono);
+  font-size: calc(24px * var(--fs-scale));
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.weather-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.15;
+}
+.weather-desc {
+  font-size: calc(10px * var(--fs-scale));
+  color: var(--text-sub);
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.15;
+}
+.weather-wind {
+  font-family: var(--font-mono);
+  font-size: calc(10px * var(--fs-scale));
+  color: var(--text-muted);
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 天气预警 ---------- */
+.weather-warning {
+  --warning-color: var(--accent-red);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  font-family: inherit;
+  user-select: none;
+  max-width: 88px;
+  overflow: hidden;
+  background: var(--warning-color);
+  animation: warning-alert 1.2s ease-in-out infinite;
+  flex-shrink: 0;
+}
+.weather-warning span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.weather-warning svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  stroke: #fff;
+  animation: warning-shake 1.2s ease-in-out infinite;
+}
+.weather-container.no-warning {
+  justify-content: flex-start;
+}
+.weather-container.no-warning .weather-warning {
+  display: none;
+}
+@keyframes warning-alert {
+  0%, 100% {
+    background: var(--warning-color);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--warning-color) 0%, transparent);
+  }
+  50% {
+    background: var(--warning-color);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--warning-color) 30%, transparent);
+  }
+}
+@keyframes warning-shake {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  20%, 60% {
+    transform: rotate(-8deg);
+  }
+  40%, 80% {
+    transform: rotate(8deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .weather-warning, .weather-warning svg {
+    animation: none;
+  }
+}
+
+/* ---------- 窄窗口适配 ---------- */
+@media (max-height: 190px) {
+  .weather-container {
+    gap: 4px;
+  }
+}
+
+@media (max-height: 65px) {
+  .weather-container {
+    padding: 0 4px 0 6px;
+    gap: 4px;
+  }
+  .weather-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+  .weather-temp {
+    font-size: calc(14px * var(--fs-scale));
+    line-height: 1;
+  }
+  .weather-desc {
+    font-size: calc(9px * var(--fs-scale));
+    line-height: 1.1;
+  }
+  .weather-warning {
+    max-width: 64px;
+    font-size: 10px;
+    padding: 2px 4px;
+  }
+  .weather-warning svg {
+    width: 12px;
+    height: 12px;
+  }
+  .weather-wind {
+    font-size: calc(9px * var(--fs-scale));
+  }
+}
+
+@media (max-height: 66px) {
+  .weather-container {
+    padding: 0 4px 0 6px;
+    gap: 5px;
+  }
+  .weather-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+  .weather-details {
+    gap: 2px;
+  }
+  .weather-temp {
+    font-size: calc(24px * var(--fs-scale));
+    line-height: 1.05;
+  }
+  .weather-desc {
+    font-size: calc(11px * var(--fs-scale));
+    line-height: 1.1;
+  }
+  .weather-warning {
+    max-width: 64px;
+    font-size: 10px;
+    padding: 2px 4px;
+    gap: 3px;
+  }
+  .weather-warning svg {
+    width: 12px;
+    height: 12px;
+  }
+  .weather-temp {
+    font-size: calc(22px * var(--fs-scale));
+    line-height: 1.05;
+  }
+  .weather-wind {
+    font-size: calc(11px * var(--fs-scale));
+  }
+}

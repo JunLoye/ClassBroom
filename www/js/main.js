@@ -58,40 +58,87 @@ const AutoFillGuard = {
 };
 
 window.addEventListener('keydown', (e) => {
-    if (e.key === 'F5' || e.keyCode === 116) {
+    if (e.key === 'F5') {
         e.preventDefault();
         void UI.handleRefresh();
         return false;
     }
-    if (e.key === 'F12' || e.keyCode === 123) {
+    if (e.key === 'F12') {
         e.preventDefault();
         return false;
     }
-    if (e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'J' || e.key === 'C' || e.keyCode === 73 || e.keyCode === 74 || e.keyCode === 67)) {
+    if (e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'J' || e.key === 'C')) {
         e.preventDefault();
         return false;
     }
-    if (e.ctrlKey && (e.key === 'U' || e.keyCode === 85)) {
+    if (e.ctrlKey && (e.key === 'U')) {
         e.preventDefault();
         return false;
     }
 }, true);
 
-const DEFAULT_MAIN_WINDOW_WIDTH = 1400;
+const DEFAULT_MAIN_WINDOW_WIDTH = 560;
+const VIEW_INSET = 4;
+const DEFAULT_BLOCK_ORDER = ['timeline', 'clock', 'date', 'weather', 'bottom', 'controls'];
+const BLOCK_ORDER_LABELS = { timeline: '课表', clock: '时钟', date: '日期', weather: '天气', bottom: '底部信息', controls: '控制按钮' };
+
+const getWindowPixelRatio = () => {
+    const ratio = Number(window.devicePixelRatio);
+    return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+};
+
+const DEFAULT_MAIN_HEIGHT_PERCENT = 7;
+let mainWindowHeightPercent = DEFAULT_MAIN_HEIGHT_PERCENT;
+const normalizeMainHeightPercent = (value) => {
+    const percent = Number(value);
+    if (!Number.isFinite(percent)) return DEFAULT_MAIN_HEIGHT_PERCENT;
+    return Math.max(4, Math.min(15, Math.round(percent)));
+};
+const getScreenCssSize = () => {
+    const ratio = getWindowPixelRatio();
+    const screen = window.screen || {};
+    const toCss = (value, fallbackCss) => {
+        const num = Number(value);
+        return (Number.isFinite(num) && num > 0 ? num : fallbackCss * ratio) / ratio;
+    };
+    return {
+        width: toCss(screen.width, window.innerWidth),
+        height: toCss(screen.height, window.innerHeight),
+        availWidth: toCss(screen.availWidth ?? screen.width, window.innerWidth),
+        availHeight: toCss(screen.availHeight ?? screen.height, window.innerHeight)
+    };
+};
+const computeMainWindowHeight = () => {
+    const screenHeight = Number(window.screen?.height) || 0;
+    if (!Number.isFinite(screenHeight) || screenHeight <= 0) return 65;
+    return Math.max(1, Math.round(screenHeight * (mainWindowHeightPercent / 100) / getWindowPixelRatio()));
+};
 const APP_CONFIG = {
-    windowSize: { width: DEFAULT_MAIN_WINDOW_WIDTH, height: 76 },
-    settingsSize: { width: 1400, height: 800 },
-    maxWindowWidth: 1920,
+    windowSize: { width: DEFAULT_MAIN_WINDOW_WIDTH, height: computeMainWindowHeight() },
+    maxWindowWidth: 4096,
     topOffset: 20,
     documentRoot: '/www/',
     excludeDrag: ["btn-refresh", "btn-close", "btn-settings"],
+    elevatedFlag: '--neu-elevated',
     releasesApi: 'https://api.github.com/repos/JunLoye/ClassBroom/releases?per_page=10',
     releasesPage: 'https://github.com/JunLoye/ClassBroom/releases/latest',
     weatherProviders: {
-        qweather: { label: '和风天气', url: 'https://console.qweather.com/' },
-        openMeteo: { label: 'Open-Meteo', url: 'https://open-meteo.com/en/docs' },
-        weatherApi: { label: 'WeatherAPI.com', url: 'https://www.weatherapi.com/my/' },
-        openWeatherMap: { label: 'OpenWeatherMap', url: 'https://home.openweathermap.org/api_keys' }
+        qweather: {
+            label: '和风天气',
+            url: 'https://console.qweather.com/'
+        },
+        openMeteo: {
+            label: 'Open-Meteo',
+            url: 'https://open-meteo.com/en/docs'
+        },
+        weatherApi: {
+            label: 'WeatherAPI.com',
+            url: 'https://www.weatherapi.com/my/'
+        },
+        openWeatherMap: {
+            label: 'OpenWeatherMap',
+            url: 'https://home.openweathermap.org/api_keys'
+        }
     },
     updateCheckIntervalMs: 24 * 60 * 60 * 1000
 };
@@ -109,6 +156,13 @@ const Base64Util = {
 
 const REG_PATH = 'HKCU\\Software\\ClassBroom';
 const REG_KEY = 'ConfigData';
+
+function windSpeedText(value, unit) {
+    const speed = Number(value);
+    if (value === null || value === undefined || value === '' || !Number.isFinite(speed)) return '';
+    const metersPerSecond = unit === 'km/h' ? speed / 3.6 : speed;
+    return `${Math.round(metersPerSecond)}m/s`;
+}
 
 const FORMAT_VERSION = 2;
 const SENSITIVE_WEATHER_FIELDS = ['apiHost', 'location', 'apiKey'];
@@ -231,6 +285,20 @@ const SecretVault = {
             return typeof parsed.data === 'string' ? parsed.data : null;
         } catch (error) {
             return null;
+        }
+    },
+
+    async relaunchElevated() {
+        const path = this.resolveBackendPath();
+        if (!path) return false;
+        try {
+            const exists = await Neutralino.filesystem.getStats(path);
+            if (!exists?.isFile) return false;
+            const command = `"${path.replace(/"/g, '""')}" elevate`;
+            const result = await Neutralino.os.execCommand(command);
+            return result.exitCode === 0;
+        } catch (error) {
+            return false;
         }
     },
 
@@ -658,7 +726,7 @@ const TrayHost = {
             else if (id === 'hide') UI.hideMainWindow('tray-menu');
             else if (id === 'settings') {
                 await UI.showMainWindow();
-                await WindowManager.openSettings();
+                await UI.openSettingsPanel('weather');
             } else if (id === 'refresh') await UI.handleRefresh();
             else if (id === 'exit') await App.shutdown('tray-menu');
         } catch (error) {
@@ -890,20 +958,19 @@ const API = {
             fetch(`${baseUrl}/weatheralert/v1/current/${latitude}/${longitude}`, { headers })
         ]);
         const condition = weather.condition?.text || '未知';
-        const windDirection = weather.wind?.direction?.compass?.toLowerCase();
-        const compass = { n: '北', ne: '东北', e: '东', se: '东南', s: '南', sw: '西南', w: '西', nw: '西北' }[windDirection];
-        const wind = weather.wind?.scale !== undefined ? `${weather.wind.scale}级` : '';
+        const speedValue = weather.wind?.speed?.value ?? weather.wind?.speed;
+        const wind = windSpeedText(speedValue, 'km/h');
         let warning = null;
         if (alerts.ok) {
             const data = await alerts.json();
-            const latest = data.alerts?.[0];
+            const latest = (data.alerts || []).find(item => !Weather.shouldIgnoreWarning(item?.eventType?.name || item?.headline));
             if (!data.metadata?.zeroResult && latest) {
                 warning = { hasWarning: true, event: latest.eventType?.name || '预警', headline: latest.headline || '', severity: latest.severity || 'unknown', color: latest.color?.code || 'unknown' };
             }
         }
         const temperature = weather.temperature?.value;
         const temp = temperature !== undefined && temperature !== null && Number.isFinite(Number(temperature)) ? `${Math.round(Number(temperature))}°` : '--°';
-        return { weather: { temp, desc: `${condition}${compass ? ` · ${compass}风${wind}` : ''}` }, warning };
+        return { weather: { temp, desc: condition, wind }, warning };
     },
     async fetchOpenMeteo(config) {
         const { latitude, longitude } = this.getCoordinates(config);
@@ -916,11 +983,10 @@ const API = {
         const current = data.current || {};
         const conditions = { 0: '晴', 1: '大致晴朗', 2: '局部多云', 3: '阴', 45: '雾', 48: '冻雾', 51: '小毛毛雨', 53: '毛毛雨', 55: '强毛毛雨', 61: '小雨', 63: '中雨', 65: '大雨', 71: '小雪', 73: '中雪', 75: '大雪', 80: '阵雨', 81: '强阵雨', 82: '暴雨', 95: '雷雨', 96: '雷雨伴冰雹', 99: '强雷雨伴冰雹' };
         const compass = this.compassFromDegrees(current.wind_direction_10m);
-        const speed = current.wind_speed_10m !== null && current.wind_speed_10m !== undefined && Number.isFinite(Number(current.wind_speed_10m)) ? `${Math.round(current.wind_speed_10m)}公里/时` : '';
-        const desc = `${conditions[current.weather_code] || '未知天气'}${compass ? ` · ${compass}风${speed}` : ''}`;
+        const wind = windSpeedText(current.wind_speed_10m, 'km/h');
         const temperature = current.temperature_2m;
         const temp = temperature !== undefined && temperature !== null && Number.isFinite(Number(temperature)) ? `${Math.round(Number(temperature))}°` : '--°';
-        return { weather: { temp, desc }, warning: null };
+        return { weather: { temp, desc: conditions[current.weather_code] || '未知天气', wind }, warning: null };
     },
     async fetchWeatherApi(config) {
         const apiKey = SecretVault.recall('weather:weatherApi:apiKey') || SecretVault.recall('weather:apiKey');
@@ -929,11 +995,10 @@ const API = {
         const params = new URLSearchParams({ key: apiKey, q: `${latitude},${longitude}`, days: '1', alerts: 'yes' });
         const data = await this.fetchJson(`https://api.weatherapi.com/v1/forecast.json?${params}`);
         const current = data.current || {};
-        const wind = current.wind_kph !== null && current.wind_kph !== undefined && Number.isFinite(Number(current.wind_kph)) ? `${Math.round(current.wind_kph)}公里/时` : '';
-        const desc = `${current.condition?.text || '未知'}${current.wind_dir ? ` · ${current.wind_dir}风${wind}` : ''}`;
-        const alert = data.alerts?.alert?.[0];
+        const wind = windSpeedText(current.wind_kph, 'km/h');
+        const alert = (data.alerts?.alert || []).find(item => !Weather.shouldIgnoreWarning(item?.event || item?.headline));
         const warning = alert ? { hasWarning: true, event: alert.event || alert.headline || '预警', headline: alert.headline || alert.desc || '', severity: alert.severity || 'unknown', color: 'unknown' } : null;
-        return { weather: { temp: Number.isFinite(Number(current.temp_c)) ? `${Math.round(current.temp_c)}°` : '--°', desc }, warning };
+        return { weather: { temp: Number.isFinite(Number(current.temp_c)) ? `${Math.round(current.temp_c)}°` : '--°', desc: current.condition?.text || '未知', wind }, warning };
     },
     async fetchOpenWeatherMap(config) {
         const apiKey = SecretVault.recall('weather:openWeatherMap:apiKey') || SecretVault.recall('weather:apiKey');
@@ -942,13 +1007,11 @@ const API = {
         const params = new URLSearchParams({ lat: String(latitude), lon: String(longitude), appid: apiKey, units: 'metric', lang: 'zh_cn' });
         const data = await this.fetchJson(`https://api.openweathermap.org/data/2.5/weather?${params}`);
         const current = data.main || {};
-        const compass = this.compassFromDegrees(data.wind?.deg);
-        const speed = data.wind?.speed !== null && data.wind?.speed !== undefined && Number.isFinite(Number(data.wind.speed)) ? `${Math.round(data.wind.speed)}米/秒` : '';
-        const desc = `${data.weather?.[0]?.description || '未知'}${compass ? ` · ${compass}风${speed}` : ''}`;
-        return { weather: { temp: Number.isFinite(Number(current.temp)) ? `${Math.round(current.temp)}°` : '--°', desc }, warning: null };
+        const wind = windSpeedText(data.wind?.speed, 'm/s');
+        return { weather: { temp: Number.isFinite(Number(current.temp)) ? `${Math.round(current.temp)}°` : '--°', desc: data.weather?.[0]?.description || '未知', wind }, warning: null };
     },
     notConfigured() {
-        return { weather: { temp: '--°', desc: '未配置' }, warning: null };
+        return { weather: { temp: '--°', desc: '未配置', wind: '' }, warning: null };
     },
     async fetchWeather() {
         const config = Store.getWeatherConfig();
@@ -961,7 +1024,7 @@ const API = {
             return await this.fetchQWeather(config);
         } catch (error) {
             void Logger.warn('天气服务请求失败', { module: 'weather', action: 'fetch', context: { provider: Store.getWeatherConfig().provider || 'qweather' } }, error);
-            return { weather: { temp: 'ERR', desc: '天气获取失败' }, warning: null };
+            return { weather: { temp: 'ERR', desc: '天气获取失败', wind: '' }, warning: null };
         }
     }
 };
@@ -1127,13 +1190,14 @@ const Onboarding = {
         const params = new URLSearchParams({ window: 'onboarding' });
         if (returnTab) params.set('tab', returnTab);
         try {
+            const ratio = getWindowPixelRatio();
             await Neutralino.window.create(`/index.html?${params.toString()}`, {
                 title: 'ClassBroom 使用引导',
                 icon: 'www/app.ico',
-                width: this.dialogWindowSize.width,
-                height: this.dialogWindowSize.height,
-                minWidth: 640,
-                minHeight: 480,
+                width: Math.round(this.dialogWindowSize.width * ratio),
+                height: Math.round(this.dialogWindowSize.height * ratio),
+                minWidth: Math.round(640 * ratio),
+                minHeight: Math.round(480 * ratio),
                 resizable: true,
                 borderless: true,
                 transparent: true,
@@ -1146,7 +1210,6 @@ const Onboarding = {
 };
 
 const WindowManager = {
-    settingsCreating: false,
     async broadcast(event, data) {
         try {
             await Neutralino.events.broadcast(event, data);
@@ -1164,29 +1227,7 @@ const WindowManager = {
     },
     async openSettings({ tab = null } = {}) {
         if (WINDOW_MODE !== 'main') return;
-        if (this.settingsCreating) return;
-        this.settingsCreating = true;
-        const params = new URLSearchParams({ window: 'settings' });
-        if (tab) params.set('tab', tab);
-        try {
-            await Neutralino.window.create(`/index.html?${params.toString()}`, {
-                title: 'ClassBroom 设置',
-                icon: 'www/app.ico',
-                width: APP_CONFIG.settingsSize.width,
-                height: APP_CONFIG.settingsSize.height,
-                minWidth: 960,
-                minHeight: 620,
-                resizable: true,
-                borderless: true,
-                transparent: true,
-                center: true
-            });
-        } catch (error) {
-            void Logger.warn('独立设置窗口创建失败，回退到主窗口', { module: 'settings', action: 'create-window' }, error);
-            await UI.openSettings(null, { tab });
-        } finally {
-            this.settingsCreating = false;
-        }
+        await UI.openSettingsPanel(tab);
     },
 
     async openGuide({ returnTab = null } = {}) {
@@ -1198,6 +1239,54 @@ const WindowManager = {
         } finally {
             this.guideCreating = false;
         }
+    }
+};
+
+const ToggleSwitch = {
+    registry: new Map(),
+    bindAll(root = document) {
+        root.querySelectorAll('.switch-row').forEach((label) => {
+            const input = label.getAttribute('for')
+                ? document.getElementById(label.getAttribute('for'))
+                : label.querySelector('input[type="checkbox"]');
+            if (!input || input.type !== 'checkbox' || input.dataset.toggleBound === '1') return;
+            input.dataset.toggleBound = '1';
+            input.classList.add('toggle-source');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'toggle-switch';
+            button.setAttribute('role', 'switch');
+            const labelText = Array.from(label.childNodes)
+                .filter((node) => node.nodeType === 3)
+                .map((node) => node.textContent)
+                .join('')
+                .replace(/\s+/g, ' ')
+                .trim();
+            button.setAttribute('aria-label', labelText || '开关');
+            const knob = document.createElement('span');
+            knob.className = 'toggle-switch-knob';
+            button.appendChild(knob);
+            label.appendChild(button);
+            label.classList.add('toggle-row');
+            const sync = () => {
+                const on = input.checked === true;
+                button.classList.toggle('is-on', on);
+                button.setAttribute('aria-checked', on ? 'true' : 'false');
+            };
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (input.disabled) return;
+                input.checked = !input.checked;
+                sync();
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            this.registry.set(input.id || labelText, { input, button, sync });
+            sync();
+        });
+    },
+    syncAll() {
+        this.registry.forEach((entry) => entry.sync());
     }
 };
 
@@ -1641,6 +1730,11 @@ const CustomSelect = {
                 this.render();
                 if (trigger.disabled) return;
                 CustomSelect.closeAll(instance);
+
+                if (panel.parentElement !== document.body) document.body.appendChild(panel);
+                panel.hidden = false;
+                panel.classList.add('is-open');
+                panel.style.display = 'block';
                 root.classList.add('open');
                 CustomSelect.syncBodyState();
                 trigger.setAttribute('aria-expanded', 'true');
@@ -1657,6 +1751,10 @@ const CustomSelect = {
             position() {
                 if (!root.classList.contains('open')) return;
                 panel.hidden = false;
+                const offsetParent = panel.offsetParent;
+                const parentRect = offsetParent && offsetParent !== document.body
+                    ? offsetParent.getBoundingClientRect()
+                    : { left: 0, top: 0 };
                 const rect = root.getBoundingClientRect();
                 const viewportHeight = window.innerHeight;
                 const viewportWidth = window.innerWidth;
@@ -1676,16 +1774,20 @@ const CustomSelect = {
                 panel.style.maxWidth = `${maxWidth}px`;
                 const panelWidth = Math.min(maxWidth, Math.max(rect.width, anchorWidth, panel.getBoundingClientRect().width));
                 root.classList.toggle('drop-up', dropUp);
+                panel.classList.toggle('cb-drop-up', dropUp);
                 panel.style.width = `${Math.round(panelWidth)}px`;
                 panel.style.maxHeight = `${Math.max(72, Math.round(height))}px`;
-                panel.style.top = dropUp
-                    ? `${Math.max(edge, Math.round(rect.top - gap - height))}px`
-                    : `${Math.round(rect.bottom + gap)}px`;
+                const top = dropUp
+                    ? Math.max(edge, Math.round(rect.top - gap - height))
+                    : Math.round(rect.bottom + gap);
                 const left = Math.min(Math.max(edge, Math.round(rect.left)), viewportWidth - Math.round(panelWidth) - edge);
-                panel.style.left = `${Math.max(edge, left)}px`;
+                panel.style.top = `${top - parentRect.top}px`;
+                panel.style.left = `${Math.max(edge, left) - parentRect.left}px`;
             },
             close() {
                 root.classList.remove('open', 'drop-up');
+                panel.classList.remove('is-open');
+                panel.style.display = 'none';
                 panel.hidden = true;
                 trigger.setAttribute('aria-expanded', 'false');
                 trigger.removeAttribute('aria-activedescendant');
@@ -1777,10 +1879,9 @@ const CustomSelect = {
     bindGlobal() {
         if (this.globalBound) return;
         this.globalBound = true;
-        // 捕获阶段监听：目标元素即使 stopPropagation，点击面板外仍能关闭
         document.addEventListener('click', (event) => {
             const target = event.target;
-            if (target instanceof Element && target.closest('.custom-select.open')) return;
+            if (target instanceof Element && target.closest('.custom-select.open, .custom-select-panel.is-open')) return;
             this.closeAll();
         }, true);
         document.addEventListener('keydown', (event) => {
@@ -1788,7 +1889,9 @@ const CustomSelect = {
         }, true);
         window.addEventListener('resize', () => this.repositionOpen());
         document.addEventListener('scroll', (event) => {
-            if (event.target instanceof Node && event.target.nodeType === 1 && event.target.closest?.('.custom-select-panel')) return;
+            const target = event.target;
+            if (target instanceof Node && target.nodeType === 1 && target.closest?.('.custom-select-panel')) return;
+            if (target instanceof Element && target.closest?.('.settings-body')) return;
             this.closeAll();
         }, true);
     }
@@ -1944,8 +2047,12 @@ const CustomDatePicker = {
                 const top = rect.bottom + height <= window.innerHeight - 6
                     ? rect.bottom + 4
                     : Math.max(6, rect.top - height - 4);
-                calendar.style.left = `${left}px`;
-                calendar.style.top = `${top}px`;
+                const offsetParent = calendar.offsetParent;
+                const parentRect = offsetParent && offsetParent !== document.body
+                    ? offsetParent.getBoundingClientRect()
+                    : { left: 0, top: 0 };
+                calendar.style.left = `${left - parentRect.left}px`;
+                calendar.style.top = `${top - parentRect.top}px`;
             },
             open() {
                 CustomDatePicker.closeAll(this);
@@ -1991,23 +2098,19 @@ const UI = {
         viewOnboarding: document.getElementById('view-onboarding'),
         settingsBody: document.querySelector('.settings-body'),
         settingsHeader: document.getElementById('settings-header'),
-        settingsDragHandle: document.getElementById('settings-drag-handle'),
         settingsActions: document.getElementById('settings-actions'),
         themeSelectWrap: document.getElementById('theme-select-wrap'),
         timeline: document.getElementById('timeline'),
-        timeDisplay: document.getElementById('time-display'),
-        timeClock: document.getElementById('time-clock'),
-        timeDate: document.getElementById('time-date'),
-        timeDateRow: document.getElementById('time-date-row'),
+        clockBlock: document.getElementById('clock-block'),
+        dateBlock: document.getElementById('date-block'),
         weather: document.getElementById('weather'),
+        settingsPanel: document.getElementById('settings-panel'),
+        blockOrderList: document.getElementById('block-order-list'),
         btnSettings: document.getElementById('btn-settings'),
         btnRefresh: document.getElementById('btn-refresh'),
         refreshHint: document.getElementById('refresh-hint'),
         btnClose: document.getElementById('btn-close'),
-        btnSaveSettings: document.getElementById('btn-save-settings'),
-        btnApplySettings: document.getElementById('btn-apply-settings'),
-        btnCancelSettings: document.getElementById('btn-cancel-settings'),
-        saveState: document.getElementById('save-state'),
+        btnCloseSettings: document.getElementById('btn-close-settings'),
         btnImportConfig: document.getElementById('btn-import-config'),
         btnExportConfig: document.getElementById('btn-export-config'),
         btnRestartGuide: document.getElementById('btn-restart-guide'),
@@ -2027,6 +2130,8 @@ const UI = {
         weatherJwtSection: document.getElementById('weather-jwt-section'),
         weatherApiKeySection: document.getElementById('weather-api-key-section'),
         inputLocation: document.getElementById('input-location'),
+        inputLongitude: document.getElementById('input-longitude'),
+        inputLatitude: document.getElementById('input-latitude'),
         inputRealLocation: document.getElementById('input-real-location'),
         inputKid: document.getElementById('input-kid'),
         inputSub: document.getElementById('input-sub'),
@@ -2036,17 +2141,14 @@ const UI = {
         inputTheme: document.getElementById('input-theme'),
         inputWeatherRefreshMinutes: document.getElementById('input-weather-refresh-minutes'),
         customBottomText: document.getElementById('custom-bottom-info'),
-        displayProfileEdit: document.getElementById('select-display-profile-edit'),
-        inputDisplayProfileName: document.getElementById('input-display-profile-name'),
-        inputDisplayProfileTheme: document.getElementById('input-display-profile-theme'),
         inputProfileShowWeather: document.getElementById('input-profile-show-weather'),
         inputProfileShowTimeline: document.getElementById('input-profile-show-timeline'),
+        inputProfileShowClock: document.getElementById('input-profile-show-clock'),
+        inputProfileShowDate: document.getElementById('input-profile-show-date'),
+        inputProfileShowCourseTime: document.getElementById('input-profile-show-course-time'),
         inputProfileShowBottom: document.getElementById('input-profile-show-bottom'),
         inputProfileShowSeconds: document.getElementById('input-profile-show-seconds'),
         inputProfileBottomText: document.getElementById('input-profile-bottom-text'),
-        btnSaveDisplayProfile: document.getElementById('btn-save-display-profile'),
-        btnApplyDisplayProfile: document.getElementById('btn-apply-display-profile'),
-        btnDeleteDisplayProfile: document.getElementById('btn-delete-display-profile'),
         inputBottomOffset: document.getElementById('input-bottom-offset'),
         bottomOffsetLabel: document.getElementById('bottom-offset-label'),
         bottomAlignGroup: document.getElementById('bottom-align-group'),
@@ -2054,12 +2156,13 @@ const UI = {
         inputCountdownDate: document.getElementById('input-countdown-date'),
         inputBottomFontSize: document.getElementById('input-bottom-font-size'),
         inputCourseFont: document.getElementById('input-course-font'),
-        inputCourseFontSize: document.getElementById('input-course-font-size'),
-        inputFontFamily: document.getElementById('input-font-family'),
+        inputCourseFontSize: document.getElementById('input-course-font-size'),        inputFontFamily: document.getElementById('input-font-family'),
         inputFontSizeScale: document.getElementById('input-font-size-scale'),
         fontSizeScaleLabel: document.getElementById('font-size-scale-label'),
         inputUiScale: document.getElementById('input-ui-scale'),
         uiScaleLabel: document.getElementById('ui-scale-label'),
+        inputMainHeightPercent: document.getElementById('input-main-height-percent'),
+        mainHeightPercentLabel: document.getElementById('main-height-percent-label'),
         inputSnapToTop: document.getElementById('input-snap-to-top'),
         inputMainWindowWidth: document.getElementById('input-main-window-width'),
         mainWindowWidthLabel: document.getElementById('main-window-width-label'),
@@ -2107,30 +2210,32 @@ const UI = {
     locationResults: [],
     bulkMode: false,
     bulkSelected: new Set(),
-    embeddedSettings: false,
     async init() {
         if (WINDOW_MODE !== 'main') {
-            document.body.classList.add(WINDOW_MODE === 'settings' ? 'settings-window-mode' : 'onboarding-window-mode');
+            document.body.classList.add('onboarding-window-mode');
             this.el.viewMain.classList.add('hidden');
             if (WINDOW_MODE === 'onboarding') this.el.viewOnboarding?.classList.remove('hidden');
         }
 
         Dialog.bindKeys();
+        this.mergeSettingsTabs();
         this.initCustomSelects();
         CustomDatePicker.initAll();
         CustomSelect.bindGlobal();
-        this.bindDragHandle();
         this.bindMainDrag();
         this.bindSettingsHeaderDrag();
+        document.addEventListener('pointerdown', (event) => {
+            if (event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) {
+                try { void Neutralino.window.focus(); } catch (error) { }
+            }
+        }, true);
         this.renderDragLockState();
 
         this.el.btnRefresh.addEventListener('click', () => this.handleRefresh());
         this.el.btnClose.addEventListener('click', () => this.hideMainWindow('close-button'));
-        this.el.btnSettings.addEventListener('click', () => WindowManager.openSettings());
-        this.el.btnCancelSettings?.addEventListener('click', () => this.cancelSettings());
-        this.el.btnSaveSettings.addEventListener('click', () => this.saveSettings());
+        this.el.btnSettings.addEventListener('click', () => this.openSettingsPanel());
+        this.el.btnCloseSettings?.addEventListener('click', () => this.closeSettings());
         this.el.btnCourseMore?.addEventListener('click', () => this.toggleCourseMore());
-        this.el.btnApplySettings?.addEventListener('click', () => this.saveSettings({ close: false }));
         this.el.btnImportConfig.addEventListener('click', () => {
             this.closeSettingsMoreMenu();
             this.importConfig();
@@ -2150,6 +2255,20 @@ const UI = {
             }
         });
         this.el.inputGeocodingResult.addEventListener('change', () => this.applySelectedLocation());
+        [this.el.inputLongitude, this.el.inputLatitude].forEach((input) => {
+            if (!input) return;
+            input.addEventListener('input', () => {
+                this.syncLocationFieldFromParts();
+                this.markSettingsDirty();
+            });
+        });
+        if (this.el.inputProfileBottomText) {
+            this.el.inputProfileBottomText.addEventListener('input', () => {
+                if (EditData) EditData.customBottomText = this.el.inputProfileBottomText.value;
+                this.refreshActiveDisplayConfig();
+                this.markSettingsDirty();
+            });
+        }
         this.el.btnCheckUpdate?.addEventListener('click', async () => {
             const button = this.el.btnCheckUpdate;
             button.disabled = true;
@@ -2224,14 +2343,14 @@ const UI = {
             this.closeSettingsMoreMenu();
             this.exportCoursesSpreadsheet();
         });
-        this.el.displayProfileEdit.addEventListener('change', () => this.loadDisplayProfileForm());
-        this.el.inputDisplayProfileTheme?.addEventListener('change', () => {
-            this.previewDisplayProfileTheme(this.el.inputDisplayProfileTheme.value);
-        });
-        this.el.btnSaveDisplayProfile.addEventListener('click', () => this.saveDisplayProfile());
-        this.el.btnApplyDisplayProfile?.addEventListener('click', () => this.applyDisplayProfile());
-        this.el.btnDeleteDisplayProfile.addEventListener('click', () => this.deleteDisplayProfile());
         this.el.btnAddSubject.addEventListener('click', () => this.addSubject());
+        ['inputProfileShowWeather', 'inputProfileShowTimeline', 'inputProfileShowClock', 'inputProfileShowDate', 'inputProfileShowSeconds', 'inputProfileShowCourseTime', 'inputProfileShowBottom'].forEach((key) => {
+            this.el[key]?.addEventListener('change', () => {
+                this.collectDisplayToggles();
+                UI.applyDisplayOptions(EditData);
+                this.markSettingsDirty();
+            });
+        });
         this.el.inputNewSubject.addEventListener('keydown', (event) => {
             if (event.key === 'Enter') { event.preventDefault(); this.addSubject(); }
         });
@@ -2251,6 +2370,14 @@ const UI = {
             this.el.inputUiScale.addEventListener('input', () => {
                 this.syncUiScaleLabel();
                 this.applyUiScale(this.el.inputUiScale.value);
+                this.appliedMainWidth = null;
+                this.scheduleFitWindow(120);
+            });
+            this.el.inputMainHeightPercent?.addEventListener('input', () => {
+                this.syncMainHeightPercentLabel();
+                mainWindowHeightPercent = normalizeMainHeightPercent(this.el.inputMainHeightPercent.value);
+                APP_CONFIG.windowSize.height = computeMainWindowHeight();
+                this.markSettingsDirty();
             });
             if (this.el.inputMainWindowWidth) {
                 this.el.inputMainWindowWidth.addEventListener('input', () => this.syncMainWindowWidthLabel());
@@ -2259,11 +2386,14 @@ const UI = {
         }
         window.addEventListener('resize', () => this.syncScaledViewBounds());
         this.observeViewportSize();
-        [this.el.inputCourseFontSize, this.el.inputBottomFontSize].forEach((input) => {
+        [this.el.inputFontSizeScale, this.el.inputCourseFontSize, this.el.inputBottomFontSize, this.el.inputMainWindowWidth].forEach((input) => {
             if (!input) return;
             input.addEventListener('input', () => {
+                this.syncFontSizeScaleLabel();
                 this.syncRangeLabels();
+                this.syncMainWindowWidthLabel();
                 this.updateFontPreview();
+                this.markSettingsDirty();
             });
         });
         if (this.el.inputBottomOffset) {
@@ -2280,6 +2410,11 @@ const UI = {
         [this.el.inputFontFamily, this.el.inputCourseFont].forEach((input) => {
             if (!input) return;
             input.addEventListener('change', () => this.updateFontPreview());
+        });
+        this.el.inputTheme?.addEventListener('change', () => {
+            if (EditData && typeof EditData === 'object') EditData.theme = this.el.inputTheme.value;
+            this.refreshActiveDisplayConfig();
+            this.markSettingsDirty();
         });
         if (WINDOW_MODE === 'main') {
             await this.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
@@ -2311,9 +2446,22 @@ const UI = {
         { value: 'openWeatherMap', label: 'OpenWeatherMap' }
     ],
 
+    THEME_OPTIONS: [
+        { value: 'default', label: '默认' },
+        { value: 'monochrome', label: '黑白' },
+        { value: 'graphite', label: '石墨' },
+        { value: 'midnight', label: '午夜' },
+        { value: 'ocean', label: '海洋' },
+        { value: 'forest', label: '森林' },
+        { value: 'high-contrast', label: '高对比' }
+    ],
+
     initCustomSelects() {
         CustomSelect.initAll();
         CustomSelect.setOptions('select-weather-provider', this.WEATHER_PROVIDER_OPTIONS);
+        if (document.getElementById('select-theme')) {
+            CustomSelect.setOptions('select-theme', this.THEME_OPTIONS);
+        }
         if (document.getElementById('select-font-family')) {
             CustomSelect.setOptions('select-font-family', this.FONT_OPTIONS);
         }
@@ -2327,7 +2475,9 @@ const UI = {
     startClock() {
         clearTimeout(this.timeTimer);
         this.updateClock();
-    },    stopClock() {
+    },
+
+    stopClock() {
         clearTimeout(this.timeTimer);
         this.timeTimer = null;
     },
@@ -2375,6 +2525,7 @@ const UI = {
         const template = displayConfig.customBottomText || '';
         if (!template || !this.isBottomTextVisible()) {
             this.el.customBottomText.textContent = '';
+            if (this.bottomExtraWidth) this.applyBottomExtraWidth(0);
             return;
         }
 
@@ -2382,8 +2533,7 @@ const UI = {
         const pad = value => String(value).padStart(2, '0');
         const courseState = this.getCurrentCourse();
         const temperature = document.querySelector('#weather .temp')?.textContent?.trim() || '--°';
-        const weatherDesc = document.querySelector('#weather .desc')?.textContent?.trim() || '';
-        const location = AppData.weather?.location || '未设置位置';
+        const weatherDesc = document.querySelector('#weather .desc')?.textContent?.trim() || '';        const location = AppData.weather?.location || '未设置位置';
         const realLocation = AppData.weather?.realLocation || location;
         const targetName = AppData.countdownName || '目标';
         const targetDate = AppData.countdownDate || '';
@@ -2416,15 +2566,18 @@ const UI = {
             if (key === 'daysTo' && argument) return getDaysTo(argument.trim());
             return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : match;
         });
+        const previousText = this.el.customBottomText.textContent;
         this.el.customBottomText.textContent = rendered;
         this.el.customBottomText.style.fontSize = `${Number(displayConfig.bottomFontSize) || 10}px`;
         this.el.customBottomText.style.color = displayConfig.bottomColor || '#64748b';
+        if (previousText === rendered) return;
         this.scheduleFitWindow();
     },
 
     fitWidthTimer: null,
     appliedMainWidth: null,
     weatherExtraWidth: 0,
+    bottomExtraWidth: 0,
     scheduleFitWindow(delay = 120) {
         clearTimeout(this.fitWidthTimer);
         this.fitWidthTimer = setTimeout(() => {
@@ -2434,14 +2587,7 @@ const UI = {
 
     updateClock() {
         const now = new Date();
-        const pad = value => String(value).padStart(2, '0');
-        const hours = pad(now.getHours());
-        const minutes = pad(now.getMinutes());
-        const seconds = pad(now.getSeconds());
-        this.el.timeClock.textContent = `${hours}:${minutes}`;
-        this.el.timeClock.dataset.seconds = `:${seconds}`;
-        this.el.timeDate.textContent = CustomDatePicker.formatDate(now);
-        this.el.timeDisplay.title = `${CustomDatePicker.formatDate(now)} ${hours}:${minutes}:${seconds}`;
+        this.renderClock(now);
         this.renderCustomBottomInfo();
 
         const delay = 1000 - now.getMilliseconds() + 5;
@@ -2449,11 +2595,49 @@ const UI = {
         this.timeTimer = setTimeout(() => this.updateClock(), delay);
     },
 
+    renderClock(now = new Date(), config = null) {
+        const clockEl = this.el.clockBlock;
+        const dateEl = this.el.dateBlock;
+        if (!clockEl) return;
+        const settingsOpen = this.el.viewMain?.classList.contains('settings-open');
+        const activeConfig = config
+            || (settingsOpen && typeof EditData !== 'undefined' && EditData ? EditData : this.getEffectiveDisplayConfig());
+        const clockVisible = activeConfig.showClock === true;
+        const dateVisible = typeof activeConfig.showDate === 'boolean' ? activeConfig.showDate : clockVisible;
+        clockEl.classList.toggle('hidden', !clockVisible);
+        if (dateEl) dateEl.classList.toggle('hidden', !dateVisible);
+        const secondsOn = activeConfig.showClockSeconds !== false;
+        const pad = (value) => String(value).padStart(2, '0');
+        const timeText = `${pad(now.getHours())}:${pad(now.getMinutes())}${secondsOn ? `:${pad(now.getSeconds())}` : ''}`;
+        const weekdayText = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()];
+        const dateText = `${weekdayText} ${now.getMonth() + 1}.${now.getDate()}`;
+        const domSignature = `${clockVisible}|${dateVisible}|${timeText}|${dateText}`;
+        if (this.clockSignature !== domSignature) {
+            this.clockSignature = domSignature;
+            clockEl.innerHTML = clockVisible ? `<div class="clock-time">${timeText}</div>` : '';
+            if (dateEl) dateEl.innerHTML = dateVisible ? `<div class="clock-date">${dateText}</div>` : '';
+        }
+        const widthSignature = `${clockVisible}|${dateVisible}|${timeText.length}|${dateText.length}`;
+        if (this.clockWidthSignature === widthSignature) return;
+        this.clockWidthSignature = widthSignature;
+        this.appliedMainWidth = null;
+        this.scheduleFitWindow(200);
+    },
+
     applyTheme(theme) {
         const supportedThemes = ['default', 'monochrome', 'midnight', 'graphite', 'ocean', 'forest', 'high-contrast'];
         if (supportedThemes.includes(theme) && theme !== 'default') document.documentElement.dataset.theme = theme;
         else document.documentElement.removeAttribute('data-theme');
         this.updateThemeColorScheme();
+    },
+
+    refreshActiveDisplayConfig() {
+        if (!this.el.viewMain?.classList.contains('settings-open')) return;
+        this.activeDisplayProfile = null;
+        this.activeDisplayProfileKey = null;
+        this.applyTheme(EditData.theme || 'default');
+        this.applyDisplayOptions(EditData);
+        this.renderCustomBottomInfo();
     },
 
     
@@ -2473,7 +2657,7 @@ const UI = {
         const config = this.activeDisplayProfile || AppData;
         const signature = JSON.stringify([
             config.theme, config.showWeather, config.showTimeline, config.showBottomText,
-            config.showClockSeconds, config.bottomAlign, config.bottomOffset,
+            config.showClockSeconds, config.showClock, config.showDate, config.showCourseTime, config.bottomAlign, config.bottomOffset,
             config.customBottomText, config.bottomFontSize, config.bottomColor
         ]);
         if (!force && this.activeDisplayProfileKey === signature) return false;
@@ -2495,10 +2679,8 @@ const UI = {
         this.applyUiScale(AppData.uiScale);
 
         const courseSize = Math.max(12, Math.min(32, Number(AppData.courseFontSize) || 15));
-        const courseFont = String(AppData.courseFont || '').trim();
         style.setProperty('--course-name-size', `${courseSize}px`);
-        if (courseFont) style.setProperty('--course-name-font', courseFont);
-        else style.removeProperty('--course-name-font');
+        style.removeProperty('--course-name-font');
 
         this.appliedMainWidth = null;
         this.scheduleFitWindow(260);
@@ -2509,11 +2691,21 @@ const UI = {
         if (!input || !this.el.fontSizeScaleLabel) return;
         const value = Math.max(80, Math.min(150, Number(input.value) || 100));
         this.el.fontSizeScaleLabel.textContent = `${value}%`;
+        document.documentElement.style.setProperty('--fs-scale', String(value / 100));
+        document.documentElement.style.setProperty(
+            '--course-name-size', `${Math.max(12, Math.min(32, Number(this.el.inputCourseFontSize?.value) || 15))}px`
+        );
     },
 
     syncUiScaleLabel() {
         const scale = DisplaySettings.normalizeUiScale(this.el.inputUiScale.value);
         this.el.uiScaleLabel.textContent = `${scale}%`;
+    },
+
+    syncMainHeightPercentLabel() {
+        if (!this.el.inputMainHeightPercent || !this.el.mainHeightPercentLabel) return;
+        const percent = normalizeMainHeightPercent(this.el.inputMainHeightPercent.value);
+        this.el.mainHeightPercentLabel.textContent = `${percent}%`;
     },
 
     syncMainWindowWidthLabel() {
@@ -2523,7 +2715,6 @@ const UI = {
         );
         this.el.mainWindowWidthLabel.textContent = `${width}px`;
     },
-
     applyUiScale(value = AppData.uiScale) {
         const scale = DisplaySettings.normalizeUiScale(value) / 100;
         document.documentElement.style.setProperty('--ui-scale', String(scale));
@@ -2532,17 +2723,37 @@ const UI = {
 
     syncScaledViewBounds(scale = Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1) {
         const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
-        const inset = `${4 / safeScale}px`;
-        [this.el.viewMain, this.el.viewSettings].forEach((view) => {
-            if (!view) return;
-            view.style.left = inset;
-            view.style.top = inset;
-            // 保留 bottom/right 的绝对定位拉伸，交由浏览器按视口换算高度，避免手动计算失准
-            view.style.right = inset;
-            view.style.bottom = inset;
-            view.style.width = 'auto';
-            view.style.height = 'auto';
-        });
+        const inset = `${VIEW_INSET / safeScale}px`;
+        if (this.el.viewMain) {
+            const settingsOpen = this.el.viewMain.classList.contains('settings-open');
+            const targetWidth = Number(this.appliedMainWidth) || Number(APP_CONFIG.windowSize.width) || 0;
+            const contentWidth = targetWidth > 0 ? Math.max(0, (targetWidth - VIEW_INSET * 2) / safeScale) : 0;
+            this.el.viewMain.style.left = inset;
+            this.el.viewMain.style.top = '0px';
+            this.el.viewMain.style.bottom = '0px';
+            this.el.viewMain.style.height = 'auto';
+            if (settingsOpen) {
+                this.el.viewMain.style.right = inset;
+                this.el.viewMain.style.width = 'auto';
+            } else {
+                this.el.viewMain.style.right = 'auto';
+                this.el.viewMain.style.width = contentWidth > 0 ? `${contentWidth}px` : 'auto';
+            }
+        }
+        const settingsInline = this.el.viewSettings && this.el.viewSettings.classList.contains('settings-embedded');
+        if (this.el.viewMain) {
+            const mainHeight = Number(APP_CONFIG.windowSize.height) || 65;
+            this.el.viewMain.style.setProperty('--main-bar-height', `${mainHeight}px`);
+            document.documentElement.style.setProperty('--control-button-size', `${(mainHeight * 0.95).toFixed(2)}px`);
+        }
+        if (this.el.viewSettings && !settingsInline) {
+            this.el.viewSettings.style.left = inset;
+            this.el.viewSettings.style.top = inset;
+            this.el.viewSettings.style.right = inset;
+            this.el.viewSettings.style.bottom = inset;
+            this.el.viewSettings.style.width = 'auto';
+            this.el.viewSettings.style.height = 'auto';
+        }
     },
 
     observeViewportSize() {
@@ -2588,14 +2799,12 @@ const UI = {
     },
 
     applyDisplayOptions(config = this.getEffectiveDisplayConfig()) {
-        const viewMain = this.el.viewMain;
-        if (viewMain) {
+        const viewMain = this.el.viewMain;        if (viewMain) {
             viewMain.classList.toggle('hide-weather', config.showWeather === false);
             viewMain.classList.toggle('hide-timeline', config.showTimeline === false);
+            viewMain.classList.toggle('hide-course-time', config.showCourseTime === false);
         }
-        this.el.timeDisplay?.classList.toggle('seconds-visible', config.showClockSeconds !== false);
         if (config.showWeather === false && this.weatherExtraWidth) this.applyWeatherExtraWidth(0);
-        if (config.showTimeline === false && this.timeExtraWidth) this.applyTimeExtraWidth(0);
         const bottomText = this.el.customBottomText;
         if (bottomText) {
             const align = ['left', 'center', 'right'].includes(config.bottomAlign) ? config.bottomAlign : 'right';
@@ -2604,11 +2813,91 @@ const UI = {
             bottomText.classList.toggle('pos-right', align === 'right');
             bottomText.classList.toggle('force-hidden', config.showBottomText === false);
         }
+        if (config.showBottomText === false && this.bottomExtraWidth) this.applyBottomExtraWidth(0);
+        this.applyBlockOrder(config.blockOrder);
+        this.renderClock(undefined, config);
         const root = document.documentElement;
         const offset = Math.max(-20, Math.min(20, Number(config.bottomOffset) || 0));
         root.style.setProperty('--bottom-offset', `${offset}px`);
         this.appliedMainWidth = null;
         this.scheduleFitWindow(200);
+    },
+
+    normalizeBlockOrder(order) {
+        const seen = new Set();
+        const result = [];
+        (Array.isArray(order) ? order : []).forEach((key) => {
+            if (DEFAULT_BLOCK_ORDER.includes(key) && !seen.has(key)) {
+                seen.add(key);
+                result.push(key);
+            }
+        });
+        DEFAULT_BLOCK_ORDER.forEach((key) => {
+            if (!seen.has(key)) {
+                seen.add(key);
+                result.push(key);
+            }
+        });
+        return result;
+    },
+
+    applyBlockOrder(order) {
+        const normalized = this.normalizeBlockOrder(order);
+        const indexMap = new Map(normalized.map((key, index) => [key, index]));
+        document.querySelectorAll('#view-main .widget-block').forEach((el) => {
+            const key = el.dataset.block;
+            if (!key) return;
+            const index = indexMap.has(key) ? indexMap.get(key) : DEFAULT_BLOCK_ORDER.indexOf(key);
+            el.style.order = String(index);
+        });
+    },
+
+    renderBlockOrderEditor() {
+        const list = this.el.blockOrderList;
+        if (!list) return;
+        const order = this.blockOrderDraft || this.normalizeBlockOrder(EditData?.blockOrder);
+        this.blockOrderDraft = order.slice();
+        list.innerHTML = '';
+        order.forEach((key, index) => {
+            const row = document.createElement('div');
+            row.className = 'block-order-row';
+            const name = document.createElement('span');
+            name.className = 'block-order-name';
+            name.textContent = BLOCK_ORDER_LABELS[key] || key;
+            const actions = document.createElement('div');
+            actions.className = 'block-order-actions';
+            const up = document.createElement('button');
+            up.type = 'button';
+            up.className = 'btn btn-secondary block-order-btn';
+            up.textContent = '↑';
+            up.title = '上移';
+            up.disabled = index === 0;
+            up.addEventListener('click', () => this.moveBlockOrder(index, -1));
+            const down = document.createElement('button');
+            down.type = 'button';
+            down.className = 'btn btn-secondary block-order-btn';
+            down.textContent = '↓';
+            down.title = '下移';
+            down.disabled = index === order.length - 1;
+            down.addEventListener('click', () => this.moveBlockOrder(index, 1));
+            actions.append(up, down);
+            row.append(name, actions);
+            list.appendChild(row);
+        });
+    },
+
+    moveBlockOrder(index, delta) {
+        const order = (this.blockOrderDraft || this.normalizeBlockOrder(EditData?.blockOrder)).slice();
+        const target = index + delta;
+        if (target < 0 || target >= order.length) return;
+        [order[index], order[target]] = [order[target], order[index]];
+        this.blockOrderDraft = order;
+        if (EditData) EditData.blockOrder = order.slice();
+        this.applyBlockOrder(order);
+        this.renderBlockOrderEditor();
+        this.appliedMainWidth = null;
+        this.scheduleFitWindow(160);
+        this.markSettingsDirty();
     },
 
     
@@ -2660,30 +2949,9 @@ const UI = {
         if (this.el.fontPreviewUiMeta) this.el.fontPreviewUiMeta.textContent = `${Math.round(scale * 100)}%`;
     },
 
-    async setWindowDragRegion(region) {
-        const isSettingsWindow = WINDOW_MODE !== 'main';
-        if (!isSettingsWindow && AppData.snapToTop === true) {
-            await this.clearWindowDragRegion();
-            return;
-        }
-        try {
-            await Neutralino.window.unsetDraggableRegion('view-main');
-            await Neutralino.window.unsetDraggableRegion('settings-header');
-            if (region === 'settings' && this.el.settingsHeader) {
-                const interactive = Array.from(this.el.settingsHeader.querySelectorAll(
-                    '.tab-btn, .settings-tabs, .settings-actions, .custom-select, .startup-toggle, input, label, a, button'
-                ));
-                await Neutralino.window.setDraggableRegion('settings-header', {
-                    exclude: interactive
-                });
-            } else {
-                const exclude = Array.from(document.querySelectorAll('#view-main button, #view-main .icon-btn, #view-main .weather-warning'))
-                    .filter((node) => node.id !== 'view-main');
-                await Neutralino.window.setDraggableRegion('view-main', {
-                    exclude: [...APP_CONFIG.excludeDrag, ...exclude]
-                });
-            }
-        } catch (error) { }
+    /** 拖拽统一由 bindMainDrag / bindSettingsHeaderDrag 负责，避免原生拖拽区域拦截按钮和输入框点击 */
+    async setWindowDragRegion() {
+        await this.clearWindowDragRegion();
     },
 
     async clearWindowDragRegion() {
@@ -2694,14 +2962,11 @@ const UI = {
     },
 
     isDragLocked() {
-        return AppData.snapToTop === true && !document.body.classList.contains('settings-window-mode');
+        return AppData.snapToTop === true;
     },
 
     renderDragLockState() {
         document.body.classList.toggle('snap-locked', this.isDragLocked());
-        if (this.el.settingsDragHandle) {
-            this.el.settingsDragHandle.title = this.isDragLocked() ? '按住拖动窗口（当前已吸附屏幕顶部）' : '按住拖动窗口';
-        }
     },
 
     bindMainDrag() {
@@ -2710,11 +2975,11 @@ const UI = {
         main.dataset.dragBound = '1';
         main.addEventListener('mousedown', (event) => {
             if (event.button !== 0) return;
+            if (event.target.closest('button, input, textarea, select, a, label, .custom-select, .settings-inline')) return;
             if (this.isDragLocked()) {
                 event.preventDefault();
                 return;
             }
-            if (event.target.closest('button, input, textarea, select, a, label, .custom-select')) return;
             const startX = event.screenX;
             const startY = event.screenY;
             const onMove = async (moveEvent) => {
@@ -2737,33 +3002,17 @@ const UI = {
         });
     },
 
-    bindDragHandle() {
-        const handle = this.el.settingsDragHandle;
-        if (!handle || handle.dataset.bound === '1') return;
-        handle.dataset.bound = '1';
-        handle.addEventListener('mousedown', async (event) => {
-            if (event.button !== 0) return;
-            event.preventDefault();
-            if (this.isDragLocked()) return;
-            try {
-                await Neutralino.window.beginDrag(event.screenX, event.screenY);
-            } catch (error) {
-                void Logger.warn('窗口拖动失败', { module: 'window', action: 'begin-drag' }, error);
-            }
-        });
-    },
-
     bindSettingsHeaderDrag() {
         const header = this.el.settingsHeader;
         if (!header || header.dataset.dragBound === '1') return;
         header.dataset.dragBound = '1';
         header.addEventListener('mousedown', (event) => {
             if (event.button !== 0) return;
+            if (event.target.closest('button, input, textarea, select, a, label, .custom-select, .tab-btn, .settings-actions')) return;
             if (this.isDragLocked()) {
                 event.preventDefault();
                 return;
             }
-            if (event.target.closest('button, input, textarea, select, a, label, .custom-select, .tab-btn, .settings-actions')) return;
             const startX = event.screenX;
             const startY = event.screenY;
             const onMove = async (moveEvent) => {
@@ -2787,12 +3036,12 @@ const UI = {
     },
 
     async positionWindow(size, top) {
-        await Neutralino.window.setSize(size);
+        const ratio = getWindowPixelRatio();
+        await Neutralino.window.setSize({
+            width: Math.round(Number(size?.width) * ratio),
+            height: Math.round(Number(size?.height) * ratio)
+        });
         this.syncScaledViewBounds();
-        if (WINDOW_MODE === 'settings') {
-            await this.centerOnScreen();
-            return;
-        }
         await Neutralino.window.center();
         if (AppData.snapToTop === true) {
             const centeredPosition = await Neutralino.window.getPosition();
@@ -2801,22 +3050,24 @@ const UI = {
         }
         if (top !== undefined) {
             const centeredPosition = await Neutralino.window.getPosition();
-            await Neutralino.window.move(centeredPosition.x ?? 0, top);
+            await Neutralino.window.move(centeredPosition.x ?? 0, Math.round(Number(top) * ratio));
         }
     },
 
     async centerOnScreen() {
         try {
             const size = await Neutralino.window.getSize();
-            const width = Math.round(Number(size?.width) || 0);
-            const height = Math.round(Number(size?.height) || 0);
+            const ratio = getWindowPixelRatio();
+            const width = Math.round((Number(size?.width) || 0) / ratio);
+            const height = Math.round((Number(size?.height) || 0) / ratio);
             if (width <= 0 || height <= 0) {
                 await Neutralino.window.center();
                 return;
             }
-            const left = Math.max(0, Math.round((window.screen.availWidth - width) / 2));
-            const top = Math.max(0, Math.round((window.screen.availHeight - height) / 2));
-            await Neutralino.window.move(left, top);
+            const screen = getScreenCssSize();
+            const left = Math.max(0, Math.round((screen.availWidth - width) / 2));
+            const top = Math.max(0, Math.round((screen.availHeight - height) / 2));
+            await Neutralino.window.move(Math.round(left * ratio), Math.round(top * ratio));
         } catch (error) {
             void Logger.warn('设置窗口居中失败', { module: 'window', action: 'center-settings' }, error);
             await Neutralino.window.center().catch(() => { });
@@ -2826,8 +3077,9 @@ const UI = {
     async getCurrentSize() {
         try {
             const size = await Neutralino.window.getSize();
-            const width = Math.round(Number(size?.width) || 0);
-            const height = Math.round(Number(size?.height) || 0);
+            const ratio = getWindowPixelRatio();
+            const width = Math.round((Number(size?.width) || 0) / ratio);
+            const height = Math.round((Number(size?.height) || 0) / ratio);
             return width > 0 && height > 0 ? { width, height } : null;
         } catch (error) {
             return null;
@@ -2836,51 +3088,36 @@ const UI = {
 
     async fitWindowToContent() {
         if (WINDOW_MODE !== 'main') return;
-        if (this.el.viewSettings && !this.el.viewSettings.classList.contains('hidden')) return;
-        const baseWidth = APP_CONFIG.windowSize.width;
-        const maxWidth = APP_CONFIG.maxWindowWidth || 1920;
-
+        if (this.el.viewMain.classList.contains('settings-open')) {
+            await this.applyContentWidth();
+            return;
+        }
         let extra = 0;
         let weatherExtra = 0;
-        let timeExtra = 0;
+        let bottomExtra = 0;
         document.body.classList.add('measuring-width');
         try {
-            const timeline = this.el.timeline;
-            if (timeline && AppData.showTimeline !== false) {
-                const available = timeline.clientWidth;
-                let contentWidth = 0;
-                timeline.querySelectorAll('.time-node').forEach((node) => {
-                    const nameWidth = (node.querySelector('.name-text')?.scrollWidth || 0)
-                        + (node.querySelector('.time-node-original')?.scrollWidth || 0)
-                        + (node.querySelector('.time-node-override-tag')?.scrollWidth || 0) + 8;
-                    const timeWidth = node.querySelector('.time')?.scrollWidth || 0;
-                    contentWidth += Math.max(nameWidth, timeWidth, 40);
-                });
-                if (contentWidth > available) extra = Math.max(extra, contentWidth - available);
-            }
             if (AppData.showWeather !== false) {
                 weatherExtra = this.measureWeatherOverflow();
                 extra = Math.max(extra, weatherExtra);
             }
-            timeExtra = this.measureTimeOverflow();
-            extra = Math.max(extra, timeExtra);
             const bottomInfo = this.el.customBottomText;
             if (bottomInfo && bottomInfo.textContent && this.isBottomTextVisible()) {
-                const overflow = bottomInfo.scrollWidth - bottomInfo.clientWidth;
-                if (overflow > 0) extra = Math.max(extra, overflow);
+                bottomExtra = this.measureBottomOverflow();
+                extra = Math.max(extra, bottomExtra);
             }
         } finally {
             document.body.classList.remove('measuring-width');
         }
 
         this.applyWeatherExtraWidth(weatherExtra);
-        this.applyTimeExtraWidth(timeExtra);
+        this.applyBottomExtraWidth(bottomExtra);
+        this.applyTimelineDensity();
 
-        const scale = DisplaySettings.normalizeUiScale(AppData.uiScale) / 100;
-        const targetWidth = Math.min(maxWidth, Math.max(baseWidth, baseWidth + Math.ceil((extra + 10) * scale)));
+        const targetWidth = this.computeMainWindowWidth();
         let appliedWidth = this.appliedMainWidth;
         if (appliedWidth === null || appliedWidth === undefined) {
-            appliedWidth = (await this.getCurrentSize())?.width || baseWidth;
+            appliedWidth = (await this.getCurrentSize())?.width || targetWidth;
             this.appliedMainWidth = appliedWidth;
         }
         if (targetWidth === appliedWidth) {
@@ -2898,33 +3135,171 @@ const UI = {
         }
     },
 
+    computeMainWindowWidth(extra = 0) {
+        const parts = this.measureBlockWidths(extra);
+        const total = parts.widths.reduce((sum, width) => sum + width, 0);
+        const content = total + parts.gap + parts.padding * 2;
+        return Math.ceil(content * parts.scale + VIEW_INSET * 2);
+    },
+
+    async applyContentWidth() {
+        return;
+    },
+
+    measureTimelineNaturalWidth() {
+        const timeline = this.el.timeline;
+        if (!timeline || this.getEffectiveDisplayConfig().showTimeline === false) return 0;
+        const scale = DisplaySettings.normalizeUiScale(AppData.uiScale) / 100 || 1;
+        const added = !document.body.classList.contains('measuring-width');
+        if (added) document.body.classList.add('measuring-width');
+        let measured = 0;
+        try {
+            void timeline.offsetWidth;
+            measured = Math.ceil(timeline.getBoundingClientRect().width / scale);
+        } finally {
+            if (added) document.body.classList.remove('measuring-width');
+        }
+        this.setBlockWidth('--block-timeline', measured);
+        return measured;
+    },
+
+    measureClockNaturalWidth() {
+        if (this.getEffectiveDisplayConfig().showClock !== true) return 0;
+        return this.measureAutoBlockNaturalWidth(this.el.clockBlock, '--block-clock');
+    },
+
+    measureDateNaturalWidth() {
+        const cfg = this.getEffectiveDisplayConfig();
+        const showDate = typeof cfg.showDate === 'boolean' ? cfg.showDate : cfg.showClock === true;
+        if (!showDate) return 0;
+        return this.measureAutoBlockNaturalWidth(this.el.dateBlock, '--block-date');
+    },
+
+    measureAutoBlockNaturalWidth(el, cssVar) {
+        if (!el || el.classList.contains('hidden')) return 0;
+        const scale = DisplaySettings.normalizeUiScale(AppData.uiScale) / 100 || 1;
+        const child = el.firstElementChild;
+        const natural = child ? child.getBoundingClientRect().width / scale : el.getBoundingClientRect().width / scale;
+        const measured = Math.ceil(natural) + 8;
+        this.setBlockWidth(cssVar, measured);
+        return measured;
+    },
+
+    MAIN_BLOCKS: [
+        { key: 'timeline', css: '--block-timeline', fallback: 'auto' },
+        { key: 'clock', css: '--block-clock', fallback: 'auto' },
+        { key: 'date', css: '--block-date', fallback: 'auto' },
+        { key: 'weather', css: '--block-weather', fallback: 150 },
+        { key: 'bottom', css: '--block-bottom', fallback: 0 },
+        { key: 'controls', css: '--block-controls', fallback: 84 }
+    ],
+
+    measureBlockWidths(extra = 0) {
+        const scale = DisplaySettings.normalizeUiScale(AppData.uiScale) / 100;
+        const widths = [];
+        this.MAIN_BLOCKS.forEach(({ key, css, fallback }) => {
+            if (key === 'weather' && AppData.showWeather === false) return;
+            if (key === 'timeline' && AppData.showTimeline === false) return;
+            if (key === 'clock' && this.getEffectiveDisplayConfig().showClock !== true) return;
+            if (key === 'date') {
+                const cfg = this.getEffectiveDisplayConfig();
+                const showDate = typeof cfg.showDate === 'boolean' ? cfg.showDate : cfg.showClock === true;
+                if (!showDate) return;
+            }
+            if (key === 'bottom' && (!this.el.customBottomText?.textContent || !this.isBottomTextVisible())) return;
+            if (key === 'controls') {
+                widths.push(this.measureControlsWidth());
+                return;
+            }
+            if (key === 'clock') {
+                widths.push(this.measureClockNaturalWidth());
+                return;
+            }
+            if (key === 'date') {
+                widths.push(this.measureDateNaturalWidth());
+                return;
+            }
+            widths.push(this.requestBlockWidth(key, css, fallback, extra));
+        });
+        const content = this.el.viewMain?.querySelector('.widget-content');
+        const laidOut = content
+            ? Array.from(content.children).filter((child) => getComputedStyle(child).display !== 'none').length
+            : widths.length;
+        return {
+            widths,
+            gap: Math.max(0, laidOut - 1) * this.getBlockWidth('--block-gap', 6),
+            padding: this.getBlockWidth('--block-padding-inline', 12),
+            scale
+        };
+    },
+
+    measureControlsWidth() {
+        const container = document.querySelector('#view-main .window-controls');
+        const scale = DisplaySettings.normalizeUiScale(AppData.uiScale) / 100;
+        const styles = container ? getComputedStyle(container) : null;
+        const gap = styles ? parseFloat(styles.columnGap) || 0 : 0;
+        const hint = this.el.refreshHint;
+        const hintWidth = hint ? hint.getBoundingClientRect().width / scale : 0;
+        const buttons = container ? Array.from(container.querySelectorAll('.icon-btn')) : [];
+        const buttonSize = Math.round((Number(APP_CONFIG.windowSize.height) || 65) * 0.95 * 100) / 100;
+        document.documentElement.style.setProperty('--control-button-size', `${buttonSize}px`);
+        const natural = hintWidth + buttonSize * buttons.length + gap * Math.max(0, buttons.length - 1 + (hint ? 1 : 0));
+        const measured = Math.ceil(Math.max(84, natural));
+        this.setBlockWidth('--block-controls', measured);
+        return measured;
+    },
+
+    requestBlockWidth(key, css, fallback, extra = 0) {
+        const raw = getComputedStyle(document.documentElement).getPropertyValue(css).trim();
+        if (raw === 'auto' || fallback === 'auto') {
+            if (key === 'timeline') return this.measureTimelineNaturalWidth();
+            if (key === 'clock') return this.measureClockNaturalWidth();
+            if (key === 'date') return this.measureDateNaturalWidth();
+            if (key === 'bottom') {
+                const el = this.el.customBottomText;
+                const scale = DisplaySettings.normalizeUiScale(AppData.uiScale) / 100;
+                return el ? Math.ceil(el.getBoundingClientRect().width / scale) : 0;
+            }
+            return 0;
+        }
+        const value = parseFloat(raw);
+        return Number.isFinite(value) ? value : (Number(fallback) || 0);
+    },
+
+    getBlockWidth(name, fallback) {
+        const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        const value = parseFloat(raw);
+        return Number.isFinite(value) ? value : fallback;
+    },
+
+    setBlockWidth(name, value) {
+        const root = document.documentElement;
+        if (value === null || value === undefined || value === '') root.style.removeProperty(name);
+        else root.style.setProperty(name, typeof value === 'number' ? `${value}px` : value);
+    },
+
+    applyTimelineDensity() {
+        const viewMain = this.el.viewMain;
+        if (!viewMain) return;
+        viewMain.classList.remove('timeline-compact', 'timeline-condensed');
+        this.timelineFit = { mode: '', density: 0 };
+        document.documentElement.style.setProperty('--node-name-scale', '1');
+        document.documentElement.style.setProperty('--node-meta-scale', '1');
+    },
+
     measureWeatherOverflow() {
         const container = this.el.weather;
         if (!container) return 0;
-        const viewportWidth = window.innerWidth;
-        const assigned = viewportWidth <= 900 ? 130 : viewportWidth <= 1100 ? 140 : 150;
         const scale = DisplaySettings.normalizeUiScale(AppData.uiScale) / 100;
+        const base = this.getBlockWidth('--block-weather', 150) - (this.weatherExtraWidth || 0);
         const contentWidth = Array.from(container.children)
             .reduce((sum, child) => sum + child.getBoundingClientRect().width / scale, 0);
         const styles = getComputedStyle(container);
         const gaps = Math.max(0, container.children.length - 1) * (parseFloat(styles.columnGap) || 0);
         const borders = (parseFloat(styles.borderLeftWidth) || 0) + (parseFloat(styles.borderRightWidth) || 0);
-        const naturalWidth = Math.max(contentWidth + gaps + borders, container.scrollWidth);
-        return Math.max(0, Math.ceil(naturalWidth - assigned));
-    },
-
-    measureTimeOverflow() {
-        const container = this.el.timeDisplay;
-        if (!container) return 0;
-        const contentWidth = Math.max(
-            this.el.timeClock?.scrollWidth || 0,
-            this.el.timeDateRow?.scrollWidth || 0,
-            this.el.timeDate?.scrollWidth || 0
-        );
-        const assigned = window.innerWidth <= 900 ? 78 : window.innerWidth <= 1100 ? 92 : 108;
-        const styles = getComputedStyle(container);
-        const borders = (parseFloat(styles.borderLeftWidth) || 0) + (parseFloat(styles.borderRightWidth) || 0);
-        return Math.max(0, Math.ceil(contentWidth + borders - assigned));
+        const paddings = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0);
+        const naturalWidth = Math.max(contentWidth + gaps + borders + paddings, container.scrollWidth / scale);
+        return Math.max(0, Math.ceil(naturalWidth - base));
     },
 
     applyWeatherExtraWidth(extra) {
@@ -2932,30 +3307,96 @@ const UI = {
         const current = this.weatherExtraWidth || 0;
         if (next === current) return false;
         this.weatherExtraWidth = next;
-        const root = document.documentElement;
-        if (next > 0) root.style.setProperty('--weather-extra', `${next}px`);
-        else root.style.removeProperty('--weather-extra');
+        const base = this.getBlockWidth('--block-weather', 150) - current;
+        this.setBlockWidth('--block-weather', next > 0 ? base + next : null);
         return true;
     },
 
-    applyTimeExtraWidth(extra) {
+    measureBottomOverflow() {
+        const el = this.el.customBottomText;
+        if (!el || !el.textContent) return 0;
+        const scale = DisplaySettings.normalizeUiScale(AppData.uiScale) / 100;
+        const base = this.getBlockWidth('--block-bottom', 0) - (this.bottomExtraWidth || 0);
+        const actual = el.scrollWidth / scale;
+        return Math.max(0, Math.ceil(actual - base));
+    },
+
+    applyBottomExtraWidth(extra) {
         const next = Math.max(0, Math.ceil(Number(extra) || 0));
-        const current = this.timeExtraWidth || 0;
+        const current = this.bottomExtraWidth || 0;
         if (next === current) return false;
-        this.timeExtraWidth = next;
-        const root = document.documentElement;
-        if (next > 0) root.style.setProperty('--time-extra', `${next}px`);
-        else root.style.removeProperty('--time-extra');
+        this.bottomExtraWidth = next;
+        this.setBlockWidth('--block-bottom', next > 0 ? next : null);
         return true;
     },
 
     windowTransition: null,
     windowTransitionToken: 0,
 
-    async animateWindowSize(targetSize, top) {
+    async animateWindowSize(targetSize, top, options = {}) {
         const token = ++this.windowTransitionToken;
         if (this.windowTransition) await this.windowTransition.catch(() => { });
         const run = (async () => {
+            if (token !== this.windowTransitionToken) return;
+            const ratio = getWindowPixelRatio();
+            const targetW = Math.max(1, Math.round(Number(targetSize?.width) * ratio));
+            const targetH = Math.max(1, Math.round(Number(targetSize?.height) * ratio));
+            let startSize = null;
+            let startPos = null;
+            try { startSize = await Neutralino.window.getSize(); } catch (error) { }
+            try { startPos = await Neutralino.window.getPosition(); } catch (error) { }
+            const startW = Math.round(Number(startSize?.width) || targetW);
+            const startH = Math.round(Number(startSize?.height) || targetH);
+            const hasPos = startPos && Number.isFinite(Number(startPos.x)) && Number.isFinite(Number(startPos.y));
+            const startX = hasPos ? Math.round(Number(startPos.x)) : 0;
+            const startY = hasPos ? Math.round(Number(startPos.y)) : 0;
+            const screenW = Number(window.screen?.width) || startW;
+            const targetX = Math.round(Math.max(0, (screenW - targetW) / 2));
+            const targetY = AppData.snapToTop === true
+                ? 0
+                : (top !== undefined ? Math.round(Number(top) * ratio) : startY);
+            const dw = Math.abs(targetW - startW);
+            const dh = Math.abs(targetH - startH);
+            const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const mustAnimate = options.animate === true;
+            const sizeChanged = dh > 2 || (mustAnimate && dw > 0);
+            if (reduceMotion || !sizeChanged) {
+                await this.positionWindow(targetSize, top);
+                return;
+            }
+            const duration = 180;
+            const startTs = performance.now();
+            const ease = (t) => 1 - Math.pow(1 - t, 3);
+            let lastW = startW;
+            let lastH = startH;
+            let lastX = startX;
+            let lastY = startY;
+            await new Promise((resolve) => {
+                const tick = (now) => {
+                    if (token !== this.windowTransitionToken) { resolve(); return; }
+                    const t = Math.min(1, (now - startTs) / duration);
+                    const k = ease(t);
+                    const w = Math.round(startW + (targetW - startW) * k);
+                    const h = Math.round(startH + (targetH - startH) * k);
+                    if (w !== lastW || h !== lastH) {
+                        lastW = w;
+                        lastH = h;
+                        Neutralino.window.setSize({ width: w, height: h }).catch(() => { });
+                    }
+                    if (hasPos) {
+                        const x = Math.round(startX + (targetX - startX) * k);
+                        const y = Math.round(startY + (targetY - startY) * k);
+                        if (x !== lastX || y !== lastY) {
+                            lastX = x;
+                            lastY = y;
+                            Neutralino.window.move(x, y).catch(() => { });
+                        }
+                    }
+                    if (t < 1) requestAnimationFrame(tick);
+                    else resolve();
+                };
+                requestAnimationFrame(tick);
+            });
             if (token !== this.windowTransitionToken) return;
             await this.positionWindow(targetSize, top);
         })();
@@ -2991,11 +3432,20 @@ const UI = {
     },
 
     async showMainWindow() {
-        this.el.viewSettings.classList.add('hidden');
-        this.el.viewMain.classList.remove('hidden');
-        this.appliedMainWidth = APP_CONFIG.windowSize.width;
+        const settingsOpen = this.el.viewMain.classList.contains('settings-open');
+        if (!settingsOpen) this.unmountSettingsPanel();
+        this.applyUiScale(AppData.uiScale);
+        this.appliedMainWidth = null;
+        this.timelineFit = { mode: '', density: 0 };
         try {
-            await this.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
+            if (settingsOpen) {
+                const screen = getScreenCssSize();
+                const height = Math.min(Math.max(420, Math.round(screen.availHeight - 48)), Math.round(screen.availHeight * 0.92));
+                const width = Math.min(APP_CONFIG.maxWindowWidth || 1920, Math.max(APP_CONFIG.windowSize.width, Math.round(screen.availWidth * 0.86)));
+                await this.positionWindow({ width, height }, APP_CONFIG.topOffset);
+            } else {
+                await this.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
+            }
             await this.setWindowDragRegion('main');
             await Neutralino.window.show();
             this.windowVisible = true;
@@ -3010,7 +3460,6 @@ const UI = {
 
     trayBound: false,
     trayIconPathCache: new Map(),
-
     async initTray() {
         this.trayBound = await TrayHost.start();
         if (this.trayBound) void Logger.info('原生托盘已就绪', { module: 'tray', action: 'init-complete' });
@@ -3253,7 +3702,7 @@ const UI = {
             if (profile.customBottomText !== undefined && typeof profile.customBottomText !== 'string') {
                 throw new Error(`显示方案底部信息必须是文本：${profile.name}`);
             }
-            for (const field of ['showWeather', 'showTimeline', 'showBottomText', 'showClockSeconds']) {
+            for (const field of ['showWeather', 'showTimeline', 'showClock', 'showCourseTime', 'showBottomText', 'showClockSeconds']) {
                 if (profile[field] !== undefined && typeof profile[field] !== 'boolean') {
                     throw new Error(`显示方案 ${field} 必须是布尔值：${profile.name}`);
                 }
@@ -3356,13 +3805,14 @@ const UI = {
             item('主题', config?.theme, { critical: true }),
             item('全局字体', config?.fontFamily ? String(config.fontFamily).split(',')[0].replace(/'/g, '') : ''),
             item('整体字号', config?.fontSizeScale ? `${config.fontSizeScale}%` : ''),
-            item('课程字体', config?.courseFont ? String(config.courseFont).split(',')[0].replace(/'/g, '') : ''),
             item('课程字号', config?.courseFontSize ? `${config.courseFontSize} px` : ''),
             item('底部字号', config?.bottomFontSize ? `${config.bottomFontSize} px` : ''),
             item('底部颜色', config?.bottomColor),
             item('文本位置', `${config?.bottomAlign === 'left' ? '左对齐' : config?.bottomAlign === 'center' ? '居中' : '右对齐'}${Number(config?.bottomOffset) ? ` · 垂直 ${config.bottomOffset} px` : ''}`),
             item('显示天气', config?.showWeather === false ? '已隐藏' : '显示'),
             item('显示课表', config?.showTimeline === false ? '已隐藏' : '显示'),
+            item('显示时钟', config?.showClock === true ? '显示' : '隐藏'),
+            item('课程时间', config?.showCourseTime === false ? '已隐藏' : '显示'),
             item('显示底部信息', config?.showBottomText === false ? '已隐藏' : '显示'),
             item('显示时钟秒数', config?.showClockSeconds === false ? '关闭' : '开启'),
             item('倒计时名称', config?.countdownName),
@@ -3437,11 +3887,6 @@ const UI = {
         const fileVersion = String(imported?.version || '').trim();
         const versionMatch = Boolean(fileVersion) && fileVersion === currentVersion;
 
-        const wasSettingsHidden = this.el.viewSettings.classList.contains('hidden');
-        if (wasSettingsHidden) {
-            await this.positionWindow(APP_CONFIG.settingsSize);
-        }
-
         let proceed = false;
         try {
             if (!versionMatch) {
@@ -3459,10 +3904,8 @@ const UI = {
                 );
             }
             proceed = await this.confirmImportPreview(imported, source);
-        } finally {
-            if (!proceed && wasSettingsHidden) {
-                await this.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
-            }
+        } catch (error) {
+            void Logger.warn('导入预览失败', { module: 'config', action: 'import-preview' }, error);
         }
         if (!proceed) {
             void Logger.info('用户取消导入', { module: 'config', action: 'import-cancel', context: { source } });
@@ -3522,22 +3965,19 @@ const UI = {
             });
         } catch (error) {
             void Logger.error('导入配置保存失败', { module: 'config', action: 'import-save' }, error);
-            if (wasSettingsHidden) {
-                await this.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
-            }
             throw error;
         }
         return true;
     },
 
     async showDialogWithRoom(showFn) {
-        const inSettings = !this.el.viewSettings.classList.contains('hidden');
+        const inSettings = this.el.viewMain.classList.contains('settings-open');
         if (inSettings) return showFn();
-        await this.positionWindow(APP_CONFIG.settingsSize);
+        await this.positionWindow({ width: APP_CONFIG.windowSize.width, height: Math.round(getScreenCssSize().availHeight * 0.78) });
         try {
             return await showFn();
         } finally {
-            await this.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
+            await this.positionWindow({ width: APP_CONFIG.windowSize.width, height: APP_CONFIG.windowSize.height }, APP_CONFIG.topOffset);
         }
     },
 
@@ -3777,6 +4217,8 @@ const UI = {
             bottomOffset: Math.max(-20, Math.min(20, Math.round(Number(clone.bottomOffset) || 0))),
             showWeather: clone.showWeather !== false,
             showTimeline: clone.showTimeline !== false,
+            showClock: clone.showClock === true,
+            showCourseTime: clone.showCourseTime !== false,
             showBottomText: clone.showBottomText !== false,
             showClockSeconds: clone.showClockSeconds !== false,
             countdownName: clone.countdownName || '',
@@ -3803,7 +4245,7 @@ const UI = {
         const known = new Set(['version', 'exportedAt', 'theme', 'fontFamily', 'fontSizeScale', 'mainWindowWidth', 'uiScale', 'courseFont',
             'courseFontSize', 'customBottomText', 'bottomFontSize', 'bottomColor', 'countdownName', 'countdownDate',
             'weatherRefreshMinutes', 'autoStart', 'subjects', 'courses', 'weather',
-            'bottomAlign', 'bottomOffset', 'showWeather', 'showTimeline', 'showBottomText',
+            'bottomAlign', 'bottomOffset', 'showWeather', 'showTimeline', 'showClock', 'showCourseTime', 'showBottomText',
             'showClockSeconds',
             'lastUpdateCheckAt', 'latestKnownVersion',
             'onboardingCompleted', 'onboardingCompletedAt']);
@@ -3824,7 +4266,7 @@ const UI = {
 
     async exportConfig() {
         try {
-            const inSettings = !this.el.viewSettings.classList.contains('hidden');
+            const inSettings = this.el.viewMain.classList.contains('settings-open');
             if (inSettings) this.cacheWeatherProviderFields(this.el.inputWeatherProvider.value || 'qweather');
             const payload = this.buildExportPayload(inSettings ? EditData : AppData);
             const path = await Neutralino.os.showSaveDialog('导出 ClassBroom 配置', {
@@ -3841,18 +4283,12 @@ const UI = {
                 exists = false;
             }
             if (exists) {
-                if (!inSettings) await this.positionWindow(APP_CONFIG.settingsSize);
-                let confirmed = false;
-                try {
-                    confirmed = await Dialog.confirm(`文件已存在，是否覆盖？\n${path}`, {
-                        title: '覆盖已有文件',
-                        confirmText: '覆盖',
-                        cancelText: '取消',
-                        type: 'warning'
-                    });
-                } finally {
-                    if (!confirmed && !inSettings) await this.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
-                }
+                const confirmed = await Dialog.confirm(`文件已存在，是否覆盖？\n${path}`, {
+                    title: '覆盖已有文件',
+                    confirmText: '覆盖',
+                    cancelText: '取消',
+                    type: 'warning'
+                });
                 if (!confirmed) return;
             }
             const confirmed = await Dialog.show({
@@ -3868,9 +4304,7 @@ const UI = {
             if (confirmed !== true) return;
             await Neutralino.filesystem.writeFile(path, JSON.stringify(payload, null, 2));
             void Logger.info('配置导出成功', { module: 'config', action: 'export', context: { filePath: path, version: payload.version } });
-            if (!inSettings) await this.positionWindow(APP_CONFIG.settingsSize);
             await Dialog.alert(path, '导出成功');
-            if (!inSettings) await this.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
         } catch (error) {
             void Logger.error('配置导出失败', { module: 'config', action: 'export' }, error);
             await Dialog.alert(error.message || String(error), '导出失败', 'danger');
@@ -3892,11 +4326,14 @@ const UI = {
         }
         if (!EditData.courseOverrides || typeof EditData.courseOverrides !== 'object' || Array.isArray(EditData.courseOverrides)) EditData.courseOverrides = {};
         if (!Array.isArray(EditData.displayProfiles)) EditData.displayProfiles = [];
+        this.blockOrderDraft = this.normalizeBlockOrder(EditData.blockOrder);
+        EditData.blockOrder = this.blockOrderDraft.slice();
         delete EditData.displayRules;
         if (typeof EditData.showBottomText !== 'boolean' && typeof EditData.showBottom === 'boolean') {
             EditData.showBottomText = EditData.showBottom;
         }
         delete EditData.showBottom;
+        if (typeof EditData.showDate !== 'boolean') EditData.showDate = EditData.showClock === true;
         CurrentEditWeek = 1;
         const todayOverrideDate = Schedule.getDateKey(new Date());
         const todayOverride = EditData.courseOverrides?.[todayOverrideDate];
@@ -3926,9 +4363,12 @@ const UI = {
         this.loadWeatherProviderFields(activeProvider);
         this.updateWeatherProviderFields();
         this.el.inputLocation.value = EditData.weather.location || '';
+        this.syncLocationPartsFromField();
         this.el.inputRealLocation.value = EditData.weather.realLocation || '';
         this.el.inputAutoStart.checked = EditData.autoStart === true;
         this.el.inputTheme.value = EditData.theme || 'default';
+        CustomSelect.setValue('select-theme', this.el.inputTheme.value);
+        if (this.el.inputProfileBottomText) this.el.inputProfileBottomText.value = EditData.customBottomText || '';
         this.el.inputWeatherRefreshMinutes.value = EditData.weatherRefreshMinutes || 10;
         CurrentEditCourseIndex = null;
         this.el.inputCountdownName.value = EditData.countdownName || '';
@@ -3937,11 +4377,14 @@ const UI = {
         this.el.inputBottomOffset.value = Math.max(-20, Math.min(20, Number(EditData.bottomOffset) || 0));
         this.setBottomAlign(EditData.bottomAlign || 'right');
         this.syncBottomOffsetLabel();
-        this.el.inputCourseFont.value = EditData.courseFont || '';
         this.el.inputCourseFontSize.value = EditData.courseFontSize || 15;
         this.el.inputFontFamily.value = EditData.fontFamily || '';
         this.el.inputFontSizeScale.value = EditData.fontSizeScale || 100;
         this.el.inputUiScale.value = DisplaySettings.normalizeUiScale(EditData.uiScale);
+        if (this.el.inputMainHeightPercent) {
+            this.el.inputMainHeightPercent.value = String(normalizeMainHeightPercent(EditData.mainHeightPercent));
+            this.syncMainHeightPercentLabel();
+        }
         if (this.el.inputMainWindowWidth) {
             this.el.inputMainWindowWidth.value = String(DisplaySettings.normalizeWindowWidth(
                 EditData.mainWindowWidth, DEFAULT_MAIN_WINDOW_WIDTH, APP_CONFIG.maxWindowWidth
@@ -3956,10 +4399,8 @@ const UI = {
         this.syncRangeLabels();
         this.updateFontPreview();
         CustomSelect.setValue('select-font-family', this.el.inputFontFamily.value);
-        CustomSelect.setValue('select-course-font', this.el.inputCourseFont.value);
         this.el.inputBottomColor.value = EditData.bottomColor || '#64748b';
         this.renderSubjectList();
-        this.el.displayProfileEdit.value = '';
         this.renderDisplayProfileEditor();
         this.renderCourseCycleSelector();
         this.renderCourseModeControls();
@@ -3969,25 +4410,74 @@ const UI = {
         this.renderAboutUpdateState();
 
         this.renderCourseList(); 
+        this.renderBlockOrderEditor();
 
-        this.el.viewMain.classList.add('hidden');
-        this.el.viewSettings.classList.remove('hidden');
         this.bindSettingsDirtyTracking();
+        ToggleSwitch.bindAll(this.el.viewSettings || document);
+        this.loadDisplayProfileForm();
         this.settingsSnapshot = this.getSettingsSnapshot();
+        this.settingsUndoData = JSON.parse(JSON.stringify(EditData));
         this.syncSettingsActionButtons();
-        // 设置窗口（独立窗口或主窗口内嵌）均使用独立的拖拽区域，不受主界面吸附置顶限制
-        await this.setWindowDragRegion('settings');
-        if (!this.embeddedSettings) {
-            this.syncScaledViewBounds();
-            await this.animateWindowSize(APP_CONFIG.settingsSize);
-        }
+        this.syncScaledViewBounds();
         if (tab) this.switchTab(tab);
         if (guide) this.runWeatherGuide();
         return true;
     },
 
+    async openSettingsPanel(tab = null) {
+        const opened = await this.openSettings(null, { tab });
+        if (!opened) return;
+        try {
+            await this.expandForSettings();
+        } catch (error) {
+            void Logger.warn('设置窗口尺寸调整失败', { module: 'window', action: 'expand-settings' }, error);
+        }
+        this.mountSettingsPanel();
+        this.markSettingsOpened();
+    },
+
+    mountSettingsPanel() {
+        if (!this.el.settingsPanel || !this.el.viewSettings) return;
+        if (this.el.viewSettings.parentElement !== this.el.settingsPanel) {
+            this.el.settingsPanel.appendChild(this.el.viewSettings);
+        }
+        ['left', 'top', 'right', 'bottom', 'width', 'height', 'scale', 'transform'].forEach((prop) => {
+            this.el.viewSettings.style.removeProperty(prop);
+        });
+        this.el.viewSettings.classList.add('settings-embedded');
+        this.el.viewSettings.classList.remove('hidden');
+        this.el.settingsPanel.hidden = false;
+        this.el.viewMain.classList.add('settings-open');
+        this.syncScaledViewBounds();
+        void this.setWindowDragRegion('main');
+    },
+
+    markSettingsOpened() {
+        ToggleSwitch.bindAll(this.el.viewSettings || document);
+        requestAnimationFrame(() => {
+            this.el.viewSettings?.querySelector('.settings-body')?.scrollTo(0, 0);
+        });
+    },
+
+    async expandForSettings() {
+        await this.beforeExpandForSettings();
+        const screen = getScreenCssSize();
+        const height = Math.min(Math.max(420, Math.round(screen.availHeight - 48)), Math.round(screen.availHeight * 0.92));
+        const width = Math.min(APP_CONFIG.maxWindowWidth || 1920, Math.max(APP_CONFIG.windowSize.width, Math.round(screen.availWidth * 0.86)));
+        await this.animateWindowSize({ width, height }, APP_CONFIG.topOffset, { animate: true });
+    },
+
+    async beforeExpandForSettings() {
+        if (this.el.viewSettings.parentElement !== this.el.settingsPanel) return;
+        this.el.settingsPanel.hidden = true;
+        if (this.el.viewSettings.parentElement) {
+            this.el.viewSettings.parentElement.insertBefore(this.el.viewSettings, this.el.settingsPanel.nextSibling);
+        }
+    },
+
     switchTab(target) {
         if (!target) return;
+        if (target === 'bottom') target = 'main';
         document.querySelectorAll('.tab-btn').forEach((btn) => {
             btn.classList.toggle('active', btn.dataset.target === target);
         });
@@ -3996,9 +4486,25 @@ const UI = {
         });
         const targetEl = document.getElementById(`tab-${target}`);
         if (targetEl) void targetEl.offsetWidth;
-        if (target === 'bottom' && this.el.displayProfileEdit) {
+        if (target === 'bottom' || target === 'main') {
             this.loadDisplayProfileForm();
         }
+    },
+
+    mergeSettingsTabs() {
+        const main = document.getElementById('tab-main');
+        const bottom = document.getElementById('tab-bottom');
+        if (!main || !bottom) return;
+        const children = Array.from(bottom.children);
+        const templateSection = children.find((section) => section.querySelector('.placeholder-groups'));
+        const blockOrderSection = document.getElementById('block-order-section');
+        children.forEach((section) => {
+            if (section === templateSection || section === blockOrderSection) return;
+            main.appendChild(section);
+        });
+        if (blockOrderSection) main.appendChild(blockOrderSection);
+        if (templateSection) main.appendChild(templateSection);
+        bottom.remove();
     },
 
     
@@ -4073,15 +4579,33 @@ const UI = {
         this.el.weatherJwtSection.hidden = !isQWeather;
         this.el.weatherApiKeySection.hidden = !needsApiKey;
         this.el.weatherProviderHint.textContent = {
-            qweather: '和风天气需要 API Host 与 JWT 凭据，并支持天气预警。',
-            openMeteo: '无需密钥；提供当前天气，不包含天气预警。',
-            weatherApi: '需要 API Key；当前天气和预警由 forecast 接口提供。',
-            openWeatherMap: '需要 API Key；当前天气可用，不包含天气预警。'
+            qweather: '和风天气需要 API Host 与 JWT 凭据，并支持天气预警',
+            openMeteo: '无需密钥；提供当前天气，不包含天气预警',
+            weatherApi: '需要 API Key；当前天气和预警由 forecast 接口提供',
+            openWeatherMap: '需要 API Key；当前天气可用，不包含天气预警'
         }[provider] || '';
     },
 
     normalizeLocationText(value) {
         return String(value || '').normalize('NFKC').toLocaleLowerCase().replace(/[\s·,，、]/g, '');
+    },
+
+    splitLocation(value) {
+        const parts = String(value || '').split(',');
+        return { longitude: (parts[0] || '').trim(), latitude: (parts[1] || '').trim() };
+    },
+
+    syncLocationPartsFromField() {
+        const { longitude, latitude } = this.splitLocation(this.el.inputLocation?.value);
+        if (this.el.inputLongitude) this.el.inputLongitude.value = longitude;
+        if (this.el.inputLatitude) this.el.inputLatitude.value = latitude;
+    },
+
+    syncLocationFieldFromParts() {
+        if (!this.el.inputLocation) return;
+        const longitude = String(this.el.inputLongitude?.value || '').trim();
+        const latitude = String(this.el.inputLatitude?.value || '').trim();
+        this.el.inputLocation.value = (longitude || latitude) ? `${longitude},${latitude}` : '';
     },
 
     formatLocationLabel(result) {
@@ -4157,6 +4681,7 @@ const UI = {
                 country: result.country
             };
             this.el.inputLocation.value = `${Number(result.longitude).toFixed(5)},${Number(result.latitude).toFixed(5)}`;
+            this.syncLocationPartsFromField();
             this.el.inputRealLocation.value = this.formatLocationLabel(location);
             this.el.locationSearchStatus.textContent = `已填入：${this.el.inputRealLocation.value}（IP 定位仅供参考）`;
             this.markSettingsDirty();
@@ -4174,6 +4699,7 @@ const UI = {
         const result = this.locationResults[Number(value)];
         if (!result || !Number.isFinite(Number(result.longitude)) || !Number.isFinite(Number(result.latitude))) return;
         this.el.inputLocation.value = `${Number(result.longitude).toFixed(5)},${Number(result.latitude).toFixed(5)}`;
+        this.syncLocationPartsFromField();
         this.el.inputRealLocation.value = this.formatLocationLabel(result);
         this.el.locationSearchStatus.textContent = '已填入地区和经纬度';
         this.markSettingsDirty();
@@ -4200,31 +4726,46 @@ const UI = {
     },
 
     willCloseSettingsWindow: false,
-    async closeSettings({ silent = false } = {}) {
+    settingsUndoData: null,
+    async closeSettings({ silent = false, save = true } = {}) {
         this.closeSettingsMoreMenu();
         if (WINDOW_MODE !== 'main') {
             this.willCloseSettingsWindow = true;
             await WindowManager.closeSelf();
             return;
         }
-        this.el.viewSettings.classList.add('hidden');
-        this.el.viewMain.classList.remove('hidden');
+        if (save && this.hasPendingSettings()) {
+            await this.saveSettings({ close: false, keepOpen: true });
+            if (this.hasPendingSettings()) return;
+        }
+        this.unmountSettingsPanel();
         this.applyUiScale(AppData.uiScale);
-
-        this.appliedMainWidth = APP_CONFIG.windowSize.width;
-        await this.animateWindowSize(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
-        await this.setWindowDragRegion('main');
+        this.appliedMainWidth = null;
+        this.timelineFit = { mode: '', density: 0 };
+        await this.animateWindowSize({ width: APP_CONFIG.windowSize.width, height: APP_CONFIG.windowSize.height }, APP_CONFIG.topOffset);
         if (!silent) this.scheduleFitWindow(200);
     },
 
-    async cancelSettings() {
-        const hasChanges = this.getSettingsSnapshot() !== this.settingsSnapshot;
-        const confirmed = await Dialog.confirm(
-            hasChanges ? '有尚未保存的修改，确定放弃并退出设置吗？' : '确定退出设置吗？',
-            { title: '取消设置', confirmText: hasChanges ? '放弃修改' : '退出设置' }
-        );
-        if (!confirmed) return;
-        await this.closeSettings();
+    undoSettings() {
+        if (!this.settingsUndoData) return;
+        void this.openSettings(this.settingsUndoData);
+    },
+
+    unmountSettingsPanel() {
+        const panel = this.el.settingsPanel;
+        const view = this.el.viewSettings;
+        if (panel && view) {
+            view.classList.add('hidden');
+            view.classList.remove('settings-embedded');
+            if (view.parentElement === panel && panel.parentElement) {
+                panel.parentElement.insertBefore(view, panel.nextSibling);
+            }
+            panel.hidden = true;
+        }
+        this.el.viewMain.classList.remove('settings-open');
+        this.el.viewMain.scrollTop = 0;
+        this.syncScaledViewBounds();
+        void this.setWindowDragRegion('main');
     },
 
     getSettingsSnapshot() {
@@ -4234,6 +4775,7 @@ const UI = {
             'inputCountdownName', 'inputCountdownDate', 'inputBottomFontSize', 'inputBottomColor',
             'inputCourseFont', 'inputCourseFontSize', 'inputFontFamily', 'inputFontSizeScale',
             'inputUiScale', 'inputMainWindowWidth',
+            'inputMainHeightPercent',
             'inputBottomOffset'
         ];
         const values = fields.map((key) => this.el[key]?.value ?? '');
@@ -4242,31 +4784,36 @@ const UI = {
         values.push(this.el.inputSnapToTop?.checked === true);
         values.push(this.getBottomAlign());
         values.push(
-            this.el.displayProfileEdit?.value || '',
-            this.el.inputDisplayProfileName?.value || '',
-            this.el.inputDisplayProfileTheme?.value || '',
             this.el.inputProfileShowWeather?.checked === true,
             this.el.inputProfileShowTimeline?.checked === true,
+            this.el.inputProfileShowClock?.checked === true,
+            this.el.inputProfileShowDate?.checked === true,
+            this.el.inputProfileShowCourseTime?.checked !== false,
             this.el.inputProfileShowBottom?.checked === true,
             this.el.inputProfileShowSeconds?.checked === true,
             this.el.inputProfileBottomText?.value || '',
             this.el.cycleWeekCount?.value || '',
-            this.el.cycleStartDate?.value || ''
+            this.el.cycleStartDate?.value || '',
+            JSON.stringify(this.normalizeBlockOrder(this.blockOrderDraft || EditData?.blockOrder))
         );
         return JSON.stringify({ values, editData: EditData });
     },
 
+    hasPendingSettings() {
+        try {
+            this.cacheWeatherProviderFields(this.el.inputWeatherProvider?.value || 'qweather');
+            this.collectDisplayToggles();
+        } catch (error) { }
+        return this.settingsSnapshot !== this.getSettingsSnapshot();
+    },
+
     markSettingsDirty() {
         this.syncSettingsActionButtons(true);
-        if (this.el.saveState) this.el.saveState.hidden = false;
     },
 
     
     syncSettingsActionButtons(dirty = null) {
-        const changed = dirty === null ? this.getSettingsSnapshot() !== this.settingsSnapshot : dirty;
-        if (this.el.btnSaveSettings) this.el.btnSaveSettings.disabled = false;
-        if (this.el.btnApplySettings) this.el.btnApplySettings.disabled = !changed;
-        if (this.el.btnCancelSettings) this.el.btnCancelSettings.disabled = false;
+        if (this.el.btnCloseSettings) this.el.btnCloseSettings.disabled = false;
     },
 
     bindSettingsDirtyTracking() {
@@ -4277,7 +4824,12 @@ const UI = {
     },
 
     async persistSettings(context = {}) {
-        let autoStartError = null;
+        let autoStartError = null;        try {
+            this.cacheWeatherProviderFields(this.el.inputWeatherProvider.value || 'qweather');
+            EditData.weather.provider = this.el.inputWeatherProvider.value || 'qweather';
+        } catch (error) {
+            void Logger.warn('保存前补存天气字段失败', { module: 'config', action: 'cache-before-save' }, error);
+        }
         try {
             await Startup.setEnabled(EditData.autoStart);
         } catch (error) {
@@ -4287,9 +4839,9 @@ const UI = {
         await Logger.measure('设置保存', async () => {
             await Store.saveToRegistry(EditData);
             AppData = JSON.parse(JSON.stringify(EditData));
-            APP_CONFIG.windowSize.width = DisplaySettings.normalizeWindowWidth(
-                AppData.mainWindowWidth, DEFAULT_MAIN_WINDOW_WIDTH, APP_CONFIG.maxWindowWidth
-            );
+            mainWindowHeightPercent = normalizeMainHeightPercent(AppData.mainHeightPercent);
+            APP_CONFIG.windowSize.height = computeMainWindowHeight();
+            APP_CONFIG.windowSize.width = this.computeMainWindowWidth();
             this.applyUiScale(AppData.uiScale);
             delete AppData.weather.jwtConfig.privateKey;
             delete AppData.weather.apiKey;
@@ -4319,12 +4871,16 @@ const UI = {
         if (EditData.weather?.jwtConfig) EditData.weather.jwtConfig.privateKey = '';
         if (context.close !== false) {
             await this.closeSettings();
-            if (WINDOW_MODE === 'main') await App.init();
+            if (WINDOW_MODE === 'main') {
+                App.refreshCourses();
+                this.renderCustomBottomInfo();
+                this.scheduleFitWindow(180);
+            }
         } else {
             this.applyUiScale(AppData.uiScale);
             this.settingsSnapshot = this.getSettingsSnapshot();
+            this.settingsUndoData = JSON.parse(JSON.stringify(EditData));
             this.syncSettingsActionButtons();
-            if (this.el.saveState) this.el.saveState.hidden = true;
         }
         return autoStartError;
     },
@@ -4344,6 +4900,7 @@ const UI = {
         SecretVault.remember(`weather:${provider}:apiKey`, providerConfig.apiKey || '');
         SecretVault.remember('jwt:privateKey', EditData.weather.jwtConfig.privateKey || '');
         SecretVault.remember(`jwt:${provider}:privateKey`, providerConfig.jwtConfig?.privateKey || '');
+        this.syncLocationFieldFromParts();
         EditData.weather.location = this.el.inputLocation.value.trim();
         SecretVault.remember('weather:location', EditData.weather.location);
         EditData.weather.realLocation = this.el.inputRealLocation.value.trim();
@@ -4355,14 +4912,16 @@ const UI = {
         EditData.weatherRefreshMinutes = weatherRefreshMinutes;
         EditData.autoStart = this.el.inputAutoStart.checked;
         EditData.theme = this.el.inputTheme.value;
+        if (this.el.inputProfileBottomText) EditData.customBottomText = this.el.inputProfileBottomText.value;
         EditData.countdownName = this.el.inputCountdownName.value.trim();
         EditData.countdownDate = this.el.inputCountdownDate.value;
         EditData.bottomFontSize = Math.max(8, Math.min(30, Number(this.el.inputBottomFontSize.value) || 10));
-        EditData.courseFont = this.el.inputCourseFont.value || '';
+        EditData.courseFont = '';
         EditData.courseFontSize = Math.max(12, Math.min(32, Number(this.el.inputCourseFontSize.value) || 15));
         EditData.fontFamily = this.el.inputFontFamily.value || '';
         EditData.fontSizeScale = Math.max(80, Math.min(150, Number(this.el.inputFontSizeScale.value) || 100));
         EditData.uiScale = DisplaySettings.normalizeUiScale(this.el.inputUiScale.value);
+        EditData.mainHeightPercent = normalizeMainHeightPercent(this.el.inputMainHeightPercent?.value);
         if (this.el.inputMainWindowWidth) {
             EditData.mainWindowWidth = DisplaySettings.normalizeWindowWidth(
                 this.el.inputMainWindowWidth.value, DEFAULT_MAIN_WINDOW_WIDTH, APP_CONFIG.maxWindowWidth
@@ -4373,6 +4932,14 @@ const UI = {
         EditData.bottomColor = this.el.inputBottomColor.value || '#64748b';
         EditData.bottomAlign = this.getBottomAlign();
         EditData.bottomOffset = this.getBottomOffset();
+        EditData.showWeather = this.el.inputProfileShowWeather?.checked !== false;
+        EditData.showTimeline = this.el.inputProfileShowTimeline?.checked !== false;
+        EditData.showClock = this.el.inputProfileShowClock?.checked === true;
+        EditData.showDate = this.el.inputProfileShowDate?.checked === true;
+        EditData.showCourseTime = this.el.inputProfileShowCourseTime?.checked !== false;
+        EditData.showBottomText = this.el.inputProfileShowBottom?.checked !== false;
+        EditData.showClockSeconds = this.el.inputProfileShowSeconds?.checked !== false;
+        EditData.blockOrder = this.normalizeBlockOrder(this.blockOrderDraft || EditData.blockOrder);
         EditData.courseRotation.startDate = Schedule.getDateKey(Schedule.getMonday(this.el.cycleStartDate.value));
         if (!Array.isArray(EditData.subjects)) EditData.subjects = [];
         return true;
@@ -4392,140 +4959,32 @@ const UI = {
         }
     },
 
-    renderDisplayProfileEditor() {
-        const profiles = EditData.displayProfiles || [];
-        const selectedId = this.el.displayProfileEdit.value;
-        this.el.displayProfileEdit.innerHTML = '<option value="">新建方案</option>';
-        profiles.forEach((profile) => {
-            const editOption = document.createElement('option');
-            editOption.value = profile.id;
-            editOption.textContent = profile.name;
-            this.el.displayProfileEdit.appendChild(editOption);
-        });
-        if (!selectedId) {
-            const activeId = this.activeDisplayProfile?.id || AppData.activeDisplayProfileId || '';
-            if (profiles.some((profile) => profile.id === activeId)) this.el.displayProfileEdit.value = activeId;
-        }
-        this.el.displayProfileEdit.value = profiles.some((profile) => profile.id === this.el.displayProfileEdit.value)
-            ? this.el.displayProfileEdit.value
-            : (profiles.some((profile) => profile.id === selectedId) ? selectedId : '');
-        CustomSelect.refreshNativeSelect('select-display-profile-edit');
-        CustomSelect.sync('select-display-profile-edit');
-        this.loadDisplayProfileForm();
-    },
+    renderDisplayProfileEditor() { },
 
     loadDisplayProfileForm() {
-        const profile = EditData.displayProfiles?.find((item) => item.id === this.el.displayProfileEdit.value);
-        this.el.inputDisplayProfileName.value = profile?.name || '';
-        this.el.inputDisplayProfileTheme.value = profile?.theme || EditData.theme || 'default';
-        this.el.inputProfileShowWeather.checked = profile?.showWeather ?? EditData.showWeather !== false;
-        this.el.inputProfileShowTimeline.checked = profile?.showTimeline ?? EditData.showTimeline !== false;
-        this.el.inputProfileShowBottom.checked = profile?.showBottomText ?? EditData.showBottomText !== false;
-        this.el.inputProfileShowSeconds.checked = profile?.showClockSeconds ?? EditData.showClockSeconds !== false;
-        this.el.inputProfileBottomText.value = profile?.customBottomText ?? EditData.customBottomText ?? '';
-        this.el.btnDeleteDisplayProfile.hidden = !profile;
-        CustomSelect.refreshNativeSelect('input-display-profile-theme');
-        CustomSelect.sync('input-display-profile-theme');
-        this.previewDisplayProfileTheme(profile?.theme);
+        this.el.inputProfileShowWeather.checked = EditData.showWeather !== false;
+        this.el.inputProfileShowTimeline.checked = EditData.showTimeline !== false;
+        if (this.el.inputProfileShowClock) this.el.inputProfileShowClock.checked = EditData.showClock === true;
+        if (this.el.inputProfileShowDate) this.el.inputProfileShowDate.checked = EditData.showDate === true;
+        if (this.el.inputProfileShowSeconds) this.el.inputProfileShowSeconds.checked = EditData.showClockSeconds !== false;
+        if (this.el.inputProfileShowCourseTime) this.el.inputProfileShowCourseTime.checked = EditData.showCourseTime !== false;
+        if (this.el.inputProfileShowBottom) this.el.inputProfileShowBottom.checked = EditData.showBottomText !== false;
+        ToggleSwitch.syncAll();
     },
 
-    
+    collectDisplayToggles() {
+        EditData.showWeather = this.el.inputProfileShowWeather?.checked !== false;
+        EditData.showTimeline = this.el.inputProfileShowTimeline?.checked !== false;
+        EditData.showClock = this.el.inputProfileShowClock?.checked === true;
+        EditData.showDate = this.el.inputProfileShowDate?.checked === true;
+        EditData.showClockSeconds = this.el.inputProfileShowSeconds?.checked !== false;
+        EditData.showCourseTime = this.el.inputProfileShowCourseTime?.checked !== false;
+        EditData.showBottomText = this.el.inputProfileShowBottom?.checked !== false;
+    },
+
     previewDisplayProfileTheme(theme) {
         this.previewedProfileTheme = theme || EditData?.theme || 'default';
         UI.applyTheme(this.previewedProfileTheme);
-    },
-
-    saveDisplayProfile() {
-        const name = this.el.inputDisplayProfileName.value.trim();
-        if (!name) {
-            void Dialog.alert('请填写方案名称', '信息不完整', 'warning');
-            return;
-        }
-        const profile = {
-            id: this.el.displayProfileEdit.value || `display-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-            name,
-            theme: this.el.inputDisplayProfileTheme.value,
-            showWeather: this.el.inputProfileShowWeather.checked,
-            showTimeline: this.el.inputProfileShowTimeline.checked,
-            showBottomText: this.el.inputProfileShowBottom.checked,
-            showClockSeconds: this.el.inputProfileShowSeconds.checked,
-            customBottomText: this.el.inputProfileBottomText.value.trim()
-        };
-        const index = EditData.displayProfiles.findIndex((item) => item.id === profile.id);
-        if (index < 0) EditData.displayProfiles.push(profile);
-        else EditData.displayProfiles[index] = profile;
-        this.renderDisplayProfileEditor();
-        this.el.displayProfileEdit.value = profile.id;
-        this.loadDisplayProfileForm();
-        CustomSelect.sync('select-display-profile-edit');
-        this.markSettingsDirty();
-        void this.persistDisplayProfiles(profile.name);
-    },
-
-    
-    async persistDisplayProfiles(name) {
-        try {
-            await Store.saveToRegistry(EditData);
-            AppData.displayProfiles = JSON.parse(JSON.stringify(EditData.displayProfiles || []));
-            this.settingsSnapshot = this.getSettingsSnapshot();
-            this.activeDisplayProfileKey = null;
-            void Logger.info('显示方案已保存', { module: 'display', action: 'save-profile', context: { name } });
-        } catch (error) {
-            void Logger.error('显示方案保存失败', { module: 'display', action: 'save-profile' }, error);
-            await Dialog.alert(`方案保存失败：${error.message || error}`, '保存失败', 'danger');
-        }
-    },
-
-    
-    async applyDisplayProfile() {
-        const config = {
-            theme: this.el.inputDisplayProfileTheme.value,
-            showWeather: this.el.inputProfileShowWeather.checked,
-            showTimeline: this.el.inputProfileShowTimeline.checked,
-            showBottomText: this.el.inputProfileShowBottom.checked,
-            showClockSeconds: this.el.inputProfileShowSeconds.checked,
-            customBottomText: this.el.inputProfileBottomText.value.trim()
-        };
-        const profileId = this.el.displayProfileEdit.value;
-        const profile = (EditData.displayProfiles || []).find((item) => item.id === profileId);
-        const applied = { ...config, ...(profile ? { id: profile.id, name: profile.name } : {}) };
-        const previous = this.activeDisplayProfile;
-        try {
-            EditData.theme = config.theme;
-            EditData.showWeather = config.showWeather;
-            EditData.showTimeline = config.showTimeline;
-            EditData.showBottomText = config.showBottomText;
-            EditData.showClockSeconds = config.showClockSeconds;
-            EditData.customBottomText = config.customBottomText;
-            await Store.saveToRegistry(EditData);
-            AppData = JSON.parse(JSON.stringify(EditData));
-            this.activeDisplayProfile = applied;
-            AppData.activeDisplayProfileId = profile ? profile.id : '';
-            this.settingsSnapshot = this.getSettingsSnapshot();
-            UI.activeDisplayProfileKey = null;
-            UI.applyActiveDisplayProfile(true);
-            void Logger.info('显示方案已应用', { module: 'display', action: 'apply-profile', context: { name: applied.name || '未命名' } });
-        } catch (error) {
-            this.activeDisplayProfile = previous;
-            void Logger.error('显示方案应用失败', { module: 'display', action: 'apply-profile' }, error);
-            await Dialog.alert(`应用失败：${error.message || error}`, '应用失败', 'danger');
-        }
-    },
-
-    async deleteDisplayProfile() {
-        const profileId = this.el.displayProfileEdit.value;
-        if (!profileId) return;
-        const profile = EditData.displayProfiles.find((item) => item.id === profileId);
-        const confirmed = await Dialog.confirm(`删除显示方案“${profile?.name || '未命名方案'}”？`, {
-            title: '删除显示方案', confirmText: '删除'
-        });
-        if (!confirmed) return;
-        EditData.displayProfiles = EditData.displayProfiles.filter((item) => item.id !== profileId);
-        if (this.activeDisplayProfile?.id === profileId) this.activeDisplayProfile = null;
-        if (AppData.activeDisplayProfileId === profileId) AppData.activeDisplayProfileId = '';
-        this.el.displayProfileEdit.value = '';
-        this.renderDisplayProfileEditor();
-        this.markSettingsDirty();
     },
 
     getSelectedCourseOverride() {
@@ -5059,7 +5518,6 @@ const UI = {
         return Schedule.resolveCourses(CurrentOverrideDate, { ...EditData, courseOverrides: {} }).courses || [];
     },
 
-    // 将被替换的原课程按调课项顺序映射到索引
     mapReplacedCourses(courses, adjustedFlags, regularCourses) {
         const map = new Map();
         if (!adjustedFlags || !adjustedFlags.some(Boolean)) return map;
@@ -5070,6 +5528,40 @@ const UI = {
             if (isAdjusted && queue.length) map.set(index, queue.shift());
         });
         return map;
+    },
+
+    /** 构建课程起止时间滑条（触控 / 鼠标 / 键盘通用） */
+    createCourseTimeRangeEditor(course) {
+        const MIN_COURSE_TIME = 360;
+        const MAX_COURSE_TIME = 1410;
+        const COURSE_TIME_STEP = 5;
+        const timeToMinutes = (value, fallback) => {
+            const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value || '');
+            return match ? Number(match[1]) * 60 + Number(match[2]) : fallback;
+        };
+        const minutesToTime = (minutes) => {
+            const normalized = Math.max(MIN_COURSE_TIME, Math.min(MAX_COURSE_TIME, minutes));
+            return `${String(Math.floor(normalized / 60)).padStart(2, '0')}:${String(normalized % 60).padStart(2, '0')}`;
+        };
+        const snapMinutes = (minutes) => Math.max(
+            MIN_COURSE_TIME,
+            Math.min(MAX_COURSE_TIME, MIN_COURSE_TIME + Math.round((minutes - MIN_COURSE_TIME) / COURSE_TIME_STEP) * COURSE_TIME_STEP)
+        );
+        const slider = TouchSlider.create({
+            min: MIN_COURSE_TIME,
+            max: MAX_COURSE_TIME,
+            step: COURSE_TIME_STEP,
+            start: snapMinutes(timeToMinutes(course.start, 480)),
+            end: snapMinutes(timeToMinutes(course.end, 525)),
+            formatTime: minutesToTime,
+            parseTime: (value, fallback) => timeToMinutes(value, fallback),
+            onChange: (nextStart, nextEnd) => {
+                course.start = minutesToTime(nextStart);
+                course.end = minutesToTime(nextEnd);
+                this.markSettingsDirty();
+            }
+        });
+        return slider.element;
     },
 
     renderCourseList() {
@@ -5129,230 +5621,7 @@ const UI = {
                 row.appendChild(checkbox);
             }
 
-            const timeToMinutes = (value, fallback) => {
-                const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value || '');
-                return match ? Number(match[1]) * 60 + Number(match[2]) : fallback;
-            };
-            const MIN_COURSE_TIME = 360;
-            const MAX_COURSE_TIME = 1410;
-            const COURSE_TIME_STEP = 5;
-            const minutesToTime = (minutes) => {
-                const normalized = Math.max(MIN_COURSE_TIME, Math.min(MAX_COURSE_TIME, minutes));
-                return `${String(Math.floor(normalized / 60)).padStart(2, '0')}:${String(normalized % 60).padStart(2, '0')}`;
-            };
-            const snapMinutes = (minutes) => {
-                const snapped = MIN_COURSE_TIME + Math.round((minutes - MIN_COURSE_TIME) / COURSE_TIME_STEP) * COURSE_TIME_STEP;
-                return Math.max(MIN_COURSE_TIME, Math.min(MAX_COURSE_TIME, snapped));
-            };
-
-            const createTimeRangeEditor = () => {
-                const group = document.createElement('div');
-                group.className = 'course-time-range';
-
-                const labels = document.createElement('div');
-                labels.className = 'course-time-range-labels';
-                const startLabel = document.createElement('div');
-                startLabel.className = 'course-range-value start';
-                const endLabel = document.createElement('div');
-                endLabel.className = 'course-range-value end';
-                const durationLabel = document.createElement('div');
-                durationLabel.className = 'course-range-duration';
-                labels.append(startLabel, durationLabel, endLabel);
-
-                const track = document.createElement('div');
-                track.className = 'course-time-range-track';
-                track.tabIndex = 0;
-                track.setAttribute('role', 'group');
-                track.setAttribute('aria-label', '课程开始和结束时间');
-
-                const rail = document.createElement('div');
-                rail.className = 'course-time-range-rail';
-                const fill = document.createElement('div');
-                fill.className = 'course-time-range-fill';
-                const startThumb = document.createElement('div');
-                startThumb.className = 'course-time-range-thumb start';
-                startThumb.tabIndex = 0;
-                startThumb.setAttribute('role', 'slider');
-                startThumb.setAttribute('aria-label', '课程开始时间');
-                const endThumb = document.createElement('div');
-                endThumb.className = 'course-time-range-thumb end';
-                endThumb.tabIndex = 0;
-                endThumb.setAttribute('role', 'slider');
-                endThumb.setAttribute('aria-label', '课程结束时间');
-                track.append(rail, fill, startThumb, endThumb);
-
-                let startMinutes = Math.max(MIN_COURSE_TIME, Math.min(MAX_COURSE_TIME, snapMinutes(timeToMinutes(course.start, 480))));
-                let endMinutes = Math.max(MIN_COURSE_TIME, Math.min(MAX_COURSE_TIME, snapMinutes(timeToMinutes(course.end, 525))));
-                if (endMinutes <= startMinutes) endMinutes = Math.min(MAX_COURSE_TIME, startMinutes + COURSE_TIME_STEP);
-                if (endMinutes - startMinutes < COURSE_TIME_STEP) endMinutes = Math.min(MAX_COURSE_TIME, startMinutes + COURSE_TIME_STEP);
-
-                const clampStart = (value) => Math.max(MIN_COURSE_TIME, Math.min(value, endMinutes - COURSE_TIME_STEP));
-                const clampEnd = (value) => Math.min(MAX_COURSE_TIME, Math.max(value, startMinutes + COURSE_TIME_STEP));
-
-                let activeTarget = 'start';
-                const setActiveTarget = (target) => {
-                    activeTarget = target;
-                    startLabel.classList.toggle('active', target === 'start');
-                    endLabel.classList.toggle('active', target === 'end');
-                };
-
-                const updateRange = (activeThumb = null) => {
-                    startMinutes = Math.max(MIN_COURSE_TIME, Math.min(startMinutes, endMinutes - COURSE_TIME_STEP));
-                    endMinutes = Math.min(MAX_COURSE_TIME, Math.max(endMinutes, startMinutes + COURSE_TIME_STEP));
-                    const width = MAX_COURSE_TIME - MIN_COURSE_TIME;
-                    const startPercent = (startMinutes - MIN_COURSE_TIME) / width * 100;
-                    const endPercent = (endMinutes - MIN_COURSE_TIME) / width * 100;
-                    const startTime = minutesToTime(startMinutes);
-                    const endTime = minutesToTime(endMinutes);
-                    track.style.setProperty('--range-start', `${startPercent}%`);
-                    track.style.setProperty('--range-end', `${endPercent}%`);
-                    startLabel.innerHTML = `<span>开始时间</span><b>${startTime}</b>`;
-                    endLabel.innerHTML = `<span>结束时间</span><b>${endTime}</b>`;                    durationLabel.innerHTML = `<span>共计</span><b>${TimeRange.formatDuration(startMinutes, endMinutes)}</b>`;
-                    startThumb.setAttribute('aria-valuemin', String(MIN_COURSE_TIME));
-                    startThumb.setAttribute('aria-valuemax', String(endMinutes - COURSE_TIME_STEP));
-                    startThumb.setAttribute('aria-valuenow', String(startMinutes));
-                    startThumb.setAttribute('aria-valuetext', startTime);
-                    endThumb.setAttribute('aria-valuemin', String(startMinutes + COURSE_TIME_STEP));
-                    endThumb.setAttribute('aria-valuemax', String(MAX_COURSE_TIME));
-                    endThumb.setAttribute('aria-valuenow', String(endMinutes));
-                    endThumb.setAttribute('aria-valuetext', endTime);
-                    courses[index].start = startTime;
-                    courses[index].end = endTime;
-                    if (activeThumb) activeThumb.focus({ preventScroll: true });
-                    this.markSettingsDirty();
-                };
-
-                const updateThumbFromPointer = (thumb, event) => {
-                    const rect = track.getBoundingClientRect();
-                    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-                    const minutes = snapMinutes(MIN_COURSE_TIME + ratio * (MAX_COURSE_TIME - MIN_COURSE_TIME));
-                    if (thumb === startThumb) startMinutes = clampStart(minutes);
-                    else endMinutes = clampEnd(minutes);
-                    setActiveTarget(thumb === startThumb ? 'start' : 'end');
-                    updateRange(thumb);
-                };
-                let draggedThumb = null;
-                let dragStartX = 0;
-                let dragMoved = false;
-                const DRAG_THRESHOLD = 6;
-                track.addEventListener('pointerdown', (event) => {
-                    if (event.target === startThumb || event.target === endThumb) return;
-                    event.stopPropagation();
-                    draggedThumb = null;
-                    dragStartX = event.clientX;
-                    dragMoved = false;
-                    track.setPointerCapture(event.pointerId);
-                });
-                track.addEventListener('pointermove', (event) => {
-                    if (!track.hasPointerCapture(event.pointerId)) return;
-                    if (!dragMoved && Math.abs(event.clientX - dragStartX) < DRAG_THRESHOLD) return;
-                    if (!dragMoved) {
-                        dragMoved = true;
-                        const rect = track.getBoundingClientRect();
-                        const ratio = Math.max(0, Math.min(1, (dragStartX - rect.left) / rect.width));
-                        const startPosMinutes = snapMinutes(MIN_COURSE_TIME + ratio * (MAX_COURSE_TIME - MIN_COURSE_TIME));
-                        const target = TimeRange.pickThumb({
-                            pointerMinutes: startPosMinutes,
-                            startMinutes,
-                            endMinutes
-                        });
-                        draggedThumb = target === 'start' ? startThumb : endThumb;
-                    }
-                    updateThumbFromPointer(draggedThumb, event);
-                });
-                track.addEventListener('pointerup', (event) => {
-                    if (track.hasPointerCapture(event.pointerId)) track.releasePointerCapture(event.pointerId);
-                    if (!dragMoved) {
-                        const rect = track.getBoundingClientRect();
-                        const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-                        const clickMinutes = snapMinutes(MIN_COURSE_TIME + ratio * (MAX_COURSE_TIME - MIN_COURSE_TIME));
-                        setActiveTarget(Math.abs(clickMinutes - startMinutes) <= Math.abs(clickMinutes - endMinutes) ? 'start' : 'end');
-                    }
-                    draggedThumb = null;
-                    dragMoved = false;
-                });
-                track.addEventListener('pointercancel', () => { draggedThumb = null; dragMoved = false; });
-                [startThumb, endThumb].forEach((thumb) => {
-                    thumb.addEventListener('pointerdown', (event) => {
-                        event.stopPropagation();
-                        thumb.setPointerCapture(event.pointerId);
-                        setActiveTarget(thumb === startThumb ? 'start' : 'end');
-                        updateThumbFromPointer(thumb, event);
-                    });
-                    thumb.addEventListener('pointermove', (event) => {
-                        if (thumb.hasPointerCapture(event.pointerId)) updateThumbFromPointer(thumb, event);
-                    });
-                    thumb.addEventListener('keydown', (event) => {
-                        const direction = ['ArrowLeft', 'ArrowDown'].includes(event.key) ? -COURSE_TIME_STEP : ['ArrowRight', 'ArrowUp'].includes(event.key) ? COURSE_TIME_STEP : 0;
-                        if (!direction) return;
-                        event.preventDefault();
-                        if (thumb === startThumb) startMinutes = clampStart(startMinutes + direction);
-                        else endMinutes = clampEnd(endMinutes + direction);
-                        updateRange(thumb);
-                    });
-                });
-
-                updateRange();
-                group.append(labels, track);
-
-                startLabel.addEventListener('click', (event) => {
-                    event.stopPropagation();
-                    setActiveTarget('start');
-                });
-                endLabel.addEventListener('click', (event) => {
-                    event.stopPropagation();
-                    setActiveTarget('end');
-                });
-
-                const bindTimeInput = (label, isStart) => {
-                    const valueEl = label.querySelector('b');
-                    if (!valueEl) return;
-                    valueEl.classList.add('course-range-editable');
-                    valueEl.title = '点击直接输入时间';
-                    valueEl.addEventListener('click', (event) => {
-                        event.stopPropagation();
-                        setActiveTarget(isStart ? 'start' : 'end');
-                        const input = document.createElement('input');
-                        input.type = 'text';
-                        input.inputMode = 'numeric';
-                        input.maxLength = 5;
-                        input.className = 'course-range-input';
-                        input.value = isStart ? minutesToTime(startMinutes) : minutesToTime(endMinutes);
-                        AutoFillGuard.apply(input);
-                        input.addEventListener('click', (inputEvent) => inputEvent.stopPropagation());
-                        valueEl.replaceWith(input);
-                        input.focus();
-                        input.select();
-                        const commit = () => {
-                            const parsed = timeToMinutes(input.value, null);
-                            if (parsed !== null) {
-                                const snapped = snapMinutes(parsed);
-                                if (isStart) startMinutes = clampStart(snapped);
-                                else endMinutes = clampEnd(snapped);
-                            }
-                            updateRange();
-                        };
-                        input.addEventListener('blur', commit, { once: true });
-                        input.addEventListener('keydown', (keyEvent) => {
-                            if (keyEvent.key === 'Enter') {
-                                keyEvent.preventDefault();
-                                input.blur();
-                            } else if (keyEvent.key === 'Escape') {
-                                keyEvent.preventDefault();
-                                input.value = isStart ? minutesToTime(startMinutes) : minutesToTime(endMinutes);
-                                input.blur();
-                            }
-                        });
-                    });
-                };
-                bindTimeInput(startLabel, true);
-                bindTimeInput(endLabel, false);
-
-                setActiveTarget('start');
-                return group;
-            };
-
-            const timeRangeEditor = CurrentEditCourseIndex === index ? createTimeRangeEditor() : null;
+            const timeRangeEditor = CurrentEditCourseIndex === index ? this.createCourseTimeRangeEditor(course) : null;
 
             const subjectPanel = document.createElement('div');
             subjectPanel.className = 'course-subject-panel';
@@ -5493,13 +5762,13 @@ const UI = {
     },
 
     timelineSignature: null,
+    timelineFit: { mode: '', density: 0 },
     renderTimeline(courses, override = null, regularCourses = []) {
         const now = new Date();
         const adjustedFlags = override ? CourseOverride.diff(courses, regularCourses) : null;
         const replacedCourses = override && adjustedFlags?.some(Boolean)
             ? CourseOverride.unmatchedRegular(courses, regularCourses)
             : [];
-        // 按调课项出现的顺序，依次配对被替换的原课程
         const replacedByIndex = new Map();
         if (replacedCourses.length) {
             const queue = replacedCourses.slice().sort((a, b) => String(a.start || '').localeCompare(String(b.start || '')));
@@ -5512,15 +5781,17 @@ const UI = {
         if (courseChanged) {
             this.timelineSignature = courseSignature;
             this.el.timeline.innerHTML = '';
-        }
-        this.el.timeline.classList.remove('has-current-course');
+        }        this.el.timeline.classList.remove('has-current-course');
+        this.el.viewMain?.classList.remove('timeline-compact', 'timeline-condensed');
+        this.timelineFit = { mode: '', density: 0 };
 
         if (!courses.length) {
             if (this.el.timeline.children.length === 1 && this.el.timeline.firstElementChild.classList.contains('empty')) return;
             const emptyNode = document.createElement('div');
             emptyNode.className = 'time-node empty';
-            emptyNode.innerHTML = '<div class="dot"></div><div class="time">--:--</div><div class="name" title="无">无</div>';
+            emptyNode.innerHTML = '<div class="time">--:--</div><div class="name" title="无">无</div>';
             this.el.timeline.appendChild(emptyNode);
+            this.scheduleFitWindow();
             return;
         }
 
@@ -5562,8 +5833,6 @@ const UI = {
             el.setAttribute('aria-current', statusClass === 'now' || statusClass === 'ending' ? 'true' : 'false');
             if (!existingNode) {
                 el.style.animationDelay = `${Math.min(index * 45, 360)}ms`;
-                const dot = document.createElement('div');
-                dot.className = 'dot';
                 const time = document.createElement('div');
                 time.className = 'time';
                 time.textContent = displayTime;
@@ -5578,7 +5847,7 @@ const UI = {
                 const replaced = isAdjustedCourse ? replacedByIndex.get(index) : null;
                 const hintEl = replaced ? this.createTimelineOriginalHint(replaced, item) : null;
                 if (hintEl) name.insertBefore(hintEl, name.firstChild);
-                el.append(dot, time, name);
+                el.append(time, name);
                 this.el.timeline.appendChild(el);
             } else {
                 el.querySelector('.time').textContent = displayTime;
@@ -5612,17 +5881,22 @@ const UI = {
     },
 
     weatherSignature: null,
+    ignoredWarningKeywords: ['森林火警', '森林火灾', 'forest fire'],
+    shouldIgnoreWarning(text) {
+        const value = String(text || '').toLowerCase();
+        return this.ignoredWarningKeywords.some(keyword => value.includes(keyword.toLowerCase()));
+    },
     getWarningColor(warning) {
         const colorCode = String(warning?.color || '').trim().toLowerCase();
         const severity = String(warning?.severity || '').trim().toLowerCase();
         const level = `${colorCode} ${severity}`;
 
         if (/^#[a-f0-9]{6}$/i.test(colorCode)) return colorCode;
-        if (level.includes('extreme') || level.includes('red') || level.includes('red level') || level.includes('红')) return '#DC2626';
-        if (level.includes('severe') || level.includes('orange') || level.includes('orange level') || level.includes('橙')) return '#EA580C';
-        if (level.includes('moderate') || level.includes('yellow') || level.includes('yellow level') || level.includes('黄')) return '#EAB308';
-        if (level.includes('minor') || level.includes('blue') || level.includes('blue level') || level.includes('蓝')) return '#0284C7';
-        return '#DC2626';
+        if (level.includes('extreme') || level.includes('red') || level.includes('red level') || level.includes('红')) return '#B91C1C';
+        if (level.includes('severe') || level.includes('orange') || level.includes('orange level') || level.includes('橙')) return '#C2410C';
+        if (level.includes('moderate') || level.includes('yellow') || level.includes('yellow level') || level.includes('黄')) return '#A16207';
+        if (level.includes('minor') || level.includes('blue') || level.includes('blue level') || level.includes('蓝')) return '#1D4ED8';
+        return '#B91C1C';
     },
     escapeHtml(value) {
         return String(value ?? '')
@@ -5633,7 +5907,7 @@ const UI = {
             .replace(/'/g, '&#039;');
     },
     renderWeather(weather, warning) {
-        const w = weather || { temp: "--°", desc: "无数据" };
+        const w = weather || { temp: "--°", desc: "无数据", wind: '' };
         const hasWarning = Boolean(warning?.hasWarning);
         let warnHtml = '';
         if (hasWarning) {
@@ -5647,13 +5921,13 @@ const UI = {
         this.weatherSignature = weatherSignature;
         this.el.weather.classList.toggle('no-warning', !hasWarning);
         const widgetContent = this.el.weather.closest('.widget-content');
-        if (widgetContent) widgetContent.classList.toggle('no-warning', !hasWarning);
-        this.el.weather.innerHTML = `
+        if (widgetContent) widgetContent.classList.toggle('no-warning', !hasWarning);        this.el.weather.innerHTML = `
             <div class="weather-main">
                 <div class="weather-icon">${ICONS.weather}</div>
-                <div class="weather-info">
-                    <div class="temp">${w.temp}</div>
-                    <div class="desc" title="${this.escapeHtml(w.desc)}">${this.escapeHtml(w.desc)}</div>
+                <div class="weather-temp">${w.temp}</div>
+                <div class="weather-details">
+                    <div class="weather-desc" title="${this.escapeHtml(w.desc)}">${this.escapeHtml(w.desc)}</div>
+                    <div class="weather-wind" title="风速">${this.escapeHtml(w.wind || '')}</div>
                 </div>
             </div>
             ${warnHtml}
@@ -5676,6 +5950,20 @@ const App = {
     childEventsBound: false,
     configSignature: null,
     reloadingConfig: false,
+    async ensureElevated() {
+        if (window.NL_OS !== 'Windows') return true;
+        const args = Array.isArray(window.NL_ARGS) ? window.NL_ARGS : [];
+        if (args.some((arg) => String(arg).includes(APP_CONFIG.elevatedFlag))) return true;
+        const helper = await SecretVault.relaunchElevated();
+        if (!helper) return true;
+        TrayHost.stop();
+        try {
+            await Neutralino.app.exit(0);
+        } catch (error) {
+            window.close();
+        }
+        return false;
+    },
     async getConfigSignature() {
         try {
             const stats = await Neutralino.filesystem.getStats(await Store.getConfigPath());
@@ -5692,14 +5980,16 @@ const App = {
         try {
             await Store.init();
             this.configSignature = signature;
-            APP_CONFIG.windowSize.width = DisplaySettings.normalizeWindowWidth(
-                AppData.mainWindowWidth, DEFAULT_MAIN_WINDOW_WIDTH, APP_CONFIG.maxWindowWidth
-            );
+            mainWindowHeightPercent = normalizeMainHeightPercent(AppData.mainHeightPercent);
+            APP_CONFIG.windowSize.width = UI.computeMainWindowWidth();
+            APP_CONFIG.windowSize.height = computeMainWindowHeight();
             UI.applyFontStyles();
             UI.applyActiveDisplayProfile(true);
             UI.renderDragLockState();
             await UI.setWindowDragRegion(WINDOW_MODE === 'main' ? 'main' : 'settings');
-            await UI.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
+            const settingsOpen = UI.el.viewMain?.classList.contains('settings-open');
+            if (settingsOpen) UI.syncScaledViewBounds();
+            else await UI.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
             TrayHost.scheduleUpdate();
             this.refreshCourses();
             this.scheduleNextWeatherRefresh();
@@ -5726,13 +6016,14 @@ const App = {
     },
     async init() {
         try {
+            if (!(await App.ensureElevated())) return;
             await Logger.init();
             await Store.init();
             this.configSignature = await this.getConfigSignature();
             await this.bindChildWindowEvents();
-            APP_CONFIG.windowSize.width = DisplaySettings.normalizeWindowWidth(
-                AppData.mainWindowWidth, DEFAULT_MAIN_WINDOW_WIDTH, APP_CONFIG.maxWindowWidth
-            );
+            mainWindowHeightPercent = normalizeMainHeightPercent(AppData.mainHeightPercent);
+            APP_CONFIG.windowSize.width = UI.computeMainWindowWidth();
+            APP_CONFIG.windowSize.height = computeMainWindowHeight();
             await UI.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
             UI.activeDisplayProfileKey = null;
             UI.applyFontStyles();
@@ -5798,7 +6089,6 @@ const App = {
         this.shuttingDown = true;
         this.shutdownPromise = (async () => {
             void Logger.info('开始退出应用', { module: 'lifecycle', action: 'shutdown-start', context: { source } });
-            // 先收起可能遮挡窗口的模态层，避免退出流程被未决对话框悬挂
             try { Dialog.close(null); } catch (error) { }
             UI.stopClock();
             clearInterval(this.courseRefreshTimer);
@@ -5863,11 +6153,7 @@ window.onload = async () => {
         await Store.init();
         UI.applyFontStyles();
         UI.applyTheme(UI.getEffectiveDisplayConfig().theme);
-        if (WINDOW_MODE === 'settings') {
-            const opened = await UI.openSettings(null, { tab: WINDOW_PARAMS.get('tab') || null });
-            UI.revealBootView();
-            if (opened === false) await WindowManager.closeSelf();
-        } else if (WINDOW_MODE === 'onboarding') {
+        if (WINDOW_MODE === 'onboarding') {
             await Onboarding.startStandalone({ returnTab: WINDOW_PARAMS.get('tab') });
             UI.revealBootView();
         }

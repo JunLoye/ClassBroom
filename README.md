@@ -4,10 +4,14 @@
 
 # ClassBroom
 
-### 桌面顶端的课程表 · 天气 · 倒计时
+### 桌面顶端的教室工具
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square&logo=windows)](https://www.microsoft.com/windows)
 [![License](https://img.shields.io/badge/license-MIT-64748B?style=flat-square)](LICENSE)
+
+> [!IMPORTANT]
+> ### AI 辅助生成 / AI-Assisted Project
+> 本项目的部分代码、文档与界面由 **AI 辅助生成**，并经人工审查与测试
 
 </div>
 

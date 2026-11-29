@@ -1,0 +1,116 @@
+.window-controls {
+  flex: 0 0 var(--block-controls);
+  width: var(--block-controls);
+  max-width: var(--block-controls);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  z-index: 100;
+  padding: 0;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.refresh-hint {
+  flex: 0 0 auto;
+  width: 3px;
+  height: 100%;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.refresh-dot {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--text-muted);
+  opacity: 0.2;
+  transition: background-color 160ms ease, opacity 160ms ease;
+}
+.refresh-hint.active .refresh-dot {
+  opacity: 1;
+  background: var(--accent-cyan);
+  animation: refresh-bar 0.8s ease-in-out infinite;
+}
+@keyframes refresh-bar {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.icon-btn {
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: 6px;
+  flex: 0 0 auto;
+  width: var(--control-button-size);
+  height: var(--control-button-size);
+  align-self: center;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  cursor: pointer;
+  color: var(--text-muted);
+}
+.icon-btn svg {
+  width: 16px;
+  height: 16px;
+  max-width: 100%;
+  max-height: 100%;
+  flex-shrink: 0;
+}
+.icon-btn:hover {
+  background: var(--bg-app);
+  border-color: var(--text-muted);
+  color: var(--text-main);
+}
+.close-btn:hover {
+  background: var(--accent-red);
+  border-color: var(--accent-red);
+  color: #fff;
+}
+#btn-refresh.rotating svg {
+  animation: spin 0.6s linear infinite;
+}
+@keyframes spin {
+  100% {
+  transform: rotate(360deg);
+} }
+
+@media (max-height: 190px) {
+  .window-controls {
+    gap: 2px;
+  }
+  .icon-btn svg {
+    width: 12px;
+    height: 12px;
+  }
+}
+
+@media (max-height: 80px) {
+  .window-controls {
+    padding: 0;
+    gap: 3px;
+  }
+  .icon-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+}
+
+@media (max-height: 66px) {
+  .window-controls {
+    gap: 3px;
+    padding: 1px 0;
+  }
+  .icon-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+}

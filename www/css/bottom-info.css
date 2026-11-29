@@ -1,0 +1,54 @@
+#custom-bottom-info {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+  min-width: 0;
+  padding: 0 2px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transform: translateY(calc(0px - var(--bottom-offset, 0px)));
+  pointer-events: none;
+}
+#view-main.settings-open #custom-bottom-info {
+  display: none;
+}
+#custom-bottom-info.pos-left {
+  justify-content: flex-start;
+}
+#custom-bottom-info.pos-center {
+  justify-content: center;
+}
+#custom-bottom-info.pos-right {
+  justify-content: flex-end;
+}
+#custom-bottom-info:empty {
+  display: none;
+}
+#custom-bottom-info.force-hidden {
+  display: none;
+}
+
+#bottom-info-block:has(#custom-bottom-info:empty),
+#bottom-info-block:has(#custom-bottom-info.force-hidden) {
+  display: none;
+}
+
+@media (max-height: 80px) {
+  #custom-bottom-info {
+    font-size: 9px;
+    line-height: 12px;
+  }
+}
+
+@media (max-height: 66px) {
+  #custom-bottom-info {
+    font-size: 10px;
+    line-height: 12px;
+  }
+}

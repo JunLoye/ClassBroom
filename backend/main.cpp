@@ -4,11 +4,13 @@
 #include <iterator>
 #include <cstdio>
 #include <windows.h>
+#include <shellapi.h>
 #include <winhttp.h>
 #include <wincrypt.h>
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "crypt32.lib")
+#pragma comment(lib, "shell32.lib")
 
 #pragma comment(linker, "/SUBSYSTEM:WINDOWS")
 #pragma comment(linker, "/ENTRY:mainCRTStartup")
@@ -149,11 +151,38 @@ int RunCrypto(const std::string& mode) {
     return 0;
 }
 
+int RunElevate() {
+    wchar_t exePath[MAX_PATH] = { 0 };
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    std::wstring args = GetCommandLineW();
+    size_t first = args.find(L' ');
+    std::wstring extra = first == std::wstring::npos ? L"" : args.substr(first);
+    std::wstring file(exePath);
+    size_t slash = file.find_last_of(L"\\");
+    std::wstring launch = slash == std::wstring::npos ? file : file.substr(0, slash + 1) + L"classbroom-win_x64.exe";
+    std::wstring params = L"--neu-elevated" + extra;
+
+    SHELLEXECUTEINFOW info = { 0 };
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = L"runas";
+    info.lpFile = launch.c_str();
+    info.lpParameters = params.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&info)) {
+        std::cout << R"({"data":"elevated"})" << std::endl;
+    } else {
+        std::cout << R"({"error":"提权被取消或失败"})" << std::endl;
+    }
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
     try {
         if (argc >= 2) {
             std::string command = argv[1];
             if (command == "encrypt" || command == "decrypt") return RunCrypto(command);
+            if (command == "elevate") return RunElevate();
         }
 
         if (argc < 4) {

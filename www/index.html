@@ -1,24 +1,18 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN" class="ui-booting">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ClassBroom</title>
 <link rel="icon" href="app.ico">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/layout.css">
+<link rel="stylesheet" href="css/controls.css">
+<link rel="stylesheet" href="css/timeline.css">
+<link rel="stylesheet" href="css/clock.css">
+<link rel="stylesheet" href="css/weather.css">
+<link rel="stylesheet" href="css/bottom-info.css">
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-
-  * { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb {
-    border: 3px solid transparent; border-radius: 8px;
-    background: var(--scrollbar-thumb) padding-box;
-    transition: background-color 140ms ease;
-  }
-  ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover) padding-box; }
-  ::-webkit-scrollbar-corner { background: transparent; }
-  
   :root {
     --control-height: 36px;
     --control-radius: 6px;
@@ -35,13 +29,20 @@
     --accent-green: #059669;
     --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', 'Consolas', monospace;
-    
+
     --fs-scale: 1;
     --ui-scale: 1;
     --scrollbar-thumb: rgba(100, 116, 139, 0.42);
     --scrollbar-thumb-hover: rgba(2, 132, 199, 0.72);
   }
 
+  :root[data-theme] {
+    --bg-app: #F8F9FA; --bg-card: #FFFFFF; --border-light: #E2E8F0;
+    --text-main: #172033; --text-sub: #475569; --text-muted: #64748B;
+    --accent-cyan: #0284C7; --accent-orange: #EA580C; --accent-red: #DC2626;
+    --accent-blue: #2563EB; --accent-green: #059669;
+    --scrollbar-thumb: rgba(100, 116, 139, 0.42); --scrollbar-thumb-hover: rgba(2, 132, 199, 0.72);
+  }
   :root[data-theme="monochrome"] {
     --bg-app: #FFFFFF; --bg-card: #FFFFFF; --border-light: #777777;
     --text-main: #000000; --text-sub: #111111; --text-muted: #333333;
@@ -76,32 +77,12 @@
     --accent-cyan: #00FFFF; --accent-orange: #FFFF00; --accent-red: #FF4D4D;
     --scrollbar-thumb: rgba(255, 255, 255, 0.55); --scrollbar-thumb-hover: #00FFFF;
   }
+
   :root[data-theme="midnight"] #view-settings,
   :root[data-theme="graphite"] #view-settings,
   :root[data-theme="high-contrast"] #view-settings {
     background: var(--bg-card);
   }
-  :root[data-theme="midnight"] .form-group input,
-  :root[data-theme="midnight"] .form-group textarea,
-  :root[data-theme="midnight"] .course-item input,
-  :root[data-theme="graphite"] .form-group input,
-  :root[data-theme="graphite"] .form-group textarea,
-  :root[data-theme="graphite"] .course-item input,
-  :root[data-theme="high-contrast"] .form-group input,
-  :root[data-theme="high-contrast"] .form-group textarea,
-  :root[data-theme="high-contrast"] .course-item input {
-    background: var(--bg-app); color: var(--text-main); border-color: var(--border-light);
-  }
-  :root[data-theme="midnight"] .btn-secondary,
-  :root[data-theme="graphite"] .btn-secondary,
-  :root[data-theme="high-contrast"] .btn-secondary {
-    background: var(--bg-card); color: var(--text-main); border-color: var(--border-light);
-  }
-
-  :root[data-theme="monochrome"] .time-node.now { background: rgba(0, 0, 0, 0.08); }
-  :root[data-theme="monochrome"] .time-node.now .dot { box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.2); animation-name: pulse-monochrome; }
-  :root[data-theme="monochrome"] .time-node.just-ended { background: rgba(0, 0, 0, 0.05); }
-  :root[data-theme="monochrome"] .time-node.just-ended .dot { box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.14); }
 
   html, body {
     width: 100vw;
@@ -123,59 +104,15 @@
   .btn-secondary { background: var(--bg-card); border-color: var(--border-light); color: var(--text-main); }
   .btn-secondary:hover { background: var(--bg-app); }
 
-  #view-main {
-    position: absolute; top: 4px; left: 4px; right: 4px; bottom: 4px;
-    scale: var(--ui-scale, 1); transform-origin: top left;
-    background: var(--bg-card); border-radius: 10px; border: 1px solid var(--border-light);
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05); display: flex; flex-direction: column;
-    overflow: hidden; z-index: 10;
-    min-height: 0;
+  .time-node {
+    flex: 0 0 auto; align-self: stretch; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 4px; position: relative; min-width: 0;
+    padding: 8px 16px; border-radius: 8px;
+    animation: course-enter 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
-  .window-controls {
-    position: absolute; top: 2px; right: 4px; width: 96px; height: 20px;
-    display: grid; grid-template-columns: 18px repeat(3, 24px); align-items: center; gap: 2px;
-    z-index: 100; padding: 0 2px; border-radius: 6px; background: var(--bg-card);
-    box-sizing: border-box; overflow: visible;
-  }
-  .icon-btn {
-    background: transparent; border: none; width: 24px; height: 20px; border-radius: 4px; flex-shrink: 0;
-    display: flex; justify-content: center; align-items: center; cursor: pointer; color: var(--text-muted);
-  }
-  .icon-btn:hover { background: rgba(0, 0, 0, 0.05); color: var(--text-main); }
-  .close-btn:hover { background: var(--accent-red); color: #fff; }
-  #btn-refresh.rotating svg { animation: spin 0.6s linear infinite; }
-  @keyframes spin { 100% { transform: rotate(360deg); } }
-  .refresh-hint {
-    height: 20px; width: 18px; padding-right: 4px; display: flex; align-items: center; justify-content: center;
-  }
-  .refresh-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); opacity: 0.35; }
-  .refresh-hint.active .refresh-dot { opacity: 1; background: var(--accent-cyan); animation: refresh-pulse 0.8s ease-out infinite; }
-  @keyframes refresh-pulse {
-    0% { transform: scale(0.7); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-cyan) 45%, transparent); }
-    70% { transform: scale(1); box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent-cyan) 0%, transparent); }
-    100% { transform: scale(0.7); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-cyan) 0%, transparent); }
-  }
-
-  .widget-content {
-    flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 150px 108px;
-    align-items: center; column-gap: 6px; padding: 0 96px 0 12px;
-    height: 100%; overflow: hidden; min-width: 0;
-  }
-  .timeline-container { grid-column: 1; grid-row: 1; height: 44px; display: flex; align-items: center; position: relative; min-width: 0; margin-top: 0; }
-  .timeline-container::before { content: ''; position: absolute; left: 0; right: 0; top: 3.5px; height: 1px; background: var(--border-light); z-index: 1; }
-  .timeline-container.has-current-course { justify-content: stretch; }
-  .timeline-container.has-current-course::before { opacity: 0; transition: opacity 300ms ease-out; }
-  .timeline-container.has-current-course .time-node.now,
-  .timeline-container.has-current-course .time-node.ending {
-    flex-grow: 2.4; animation: current-course-reveal 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  @keyframes current-course-reveal {
-    0% { opacity: 0.35; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-orange) 0%, transparent); }
-    55% { opacity: 1; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-orange) 38%, transparent); }
-    100% { opacity: 1; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-orange) 18%, transparent); }
-  }
-  .time-node { flex: 0.85; display: flex; flex-direction: column; align-items: center; gap: 1px; position: relative; min-width: 0; animation: course-enter 480ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-  .time-node.now { flex-grow: 2.2; animation: course-glow 2.4s ease-in-out infinite; }
+  .time-node .dot { align-self: center; }
+  .time-node .time, .time-node .name { margin: 0; }
+  .time-node.now { flex-grow: 3.2; padding-left: 24px; padding-right: 24px; animation: course-glow 2.4s ease-in-out infinite; }
   @keyframes course-enter {
     from { opacity: 0; }
     to { opacity: 1; }
@@ -186,20 +123,20 @@
   }
   @keyframes launch-expand {
     from { flex-grow: 0.85; }
-    to { flex-grow: 2.2; }
+    to { flex-grow: 3.2; }
   }
   .time-node .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bg-card); border: 2px solid var(--text-muted); position: relative; z-index: 2; flex-shrink: 0; box-sizing: border-box; }
-  .time-node .time { font-family: var(--font-mono); font-size: calc(11px * var(--fs-scale)); color: var(--text-sub); font-weight: 700; margin-top: 2px; }
+  .time-node .time { font-family: var(--font-mono); font-size: calc(12px * var(--fs-scale) * var(--node-meta-scale, 1)); color: var(--text-sub); font-weight: 700; margin-top: 2px; }
   .time-node .name {
-    font-size: calc(var(--course-name-size, 15px) * var(--fs-scale)); color: var(--text-main);
+    font-size: calc(var(--course-name-size, 15px) * 1.15 * var(--fs-scale) * var(--node-name-scale, 1)); color: var(--text-main);
     white-space: nowrap; overflow: visible; text-overflow: clip;
-    width: 100%; display: flex; align-items: center; justify-content: center; gap: 3px;
+    width: auto; max-width: none; display: flex; align-items: center; justify-content: center; gap: 3px;
     font-weight: 800;
     font-family: var(--course-name-font, var(--font-sans));
     line-height: 1.15;
   }
   .time-node .name-text {
-    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    min-width: 0; overflow: visible; text-overflow: clip; white-space: nowrap;
   }
   .time-node .name:has(.time-node-original) .name-text { flex: 0 1 auto; }
   .time-node .name:has(.time-node-original) .time-node-original { flex: 0 0 auto; }
@@ -223,146 +160,6 @@
     text-decoration: line-through; text-decoration-thickness: 1px;
   }
   
-  body.measuring-width .time-node .name,
-  body.measuring-width .weather-info .desc,
-  body.measuring-width .weather-warning span,
-  body.measuring-width #custom-bottom-info {
-    overflow: visible !important;
-    text-overflow: clip !important;
-    max-width: none !important;
-    width: auto !important;
-  }
-  body.measuring-width .time-node { flex-shrink: 0 !important; }
-  body.measuring-width .timeline-container { overflow: visible !important; }
-  body.measuring-width .widget-content { overflow: visible !important; }
-  body.measuring-width #custom-bottom-info { white-space: nowrap !important; }
-  
-  body.measuring-width .widget-content { grid-template-columns: minmax(0, 1fr) auto 108px !important; }
-  body.measuring-width .weather-container { width: auto !important; max-width: none !important; overflow: visible !important; }
-  body.measuring-width #view-main.hide-weather .widget-content { grid-template-columns: minmax(0, 1fr) 108px !important; }
-  body.measuring-width #view-main.hide-timeline .widget-content { grid-template-columns: minmax(0, 1fr) auto !important; }
-  body.measuring-width #view-main.hide-weather.hide-timeline .widget-content { grid-template-columns: minmax(0, 1fr) 108px !important; }
-  body.measuring-width .weather-main { flex: 0 0 auto !important; overflow: visible !important; }
-  body.measuring-width .weather-info { overflow: visible !important; }
-  body.measuring-width .weather-warning { flex-shrink: 0 !important; }
-  .time-node.done .dot { background: var(--border-light); border-color: var(--border-light); }
-  .time-node.done .name { color: var(--text-muted); font-weight: 700; }
-  .time-node.done { opacity: 0.72; animation: course-done 500ms ease-out both, course-enter 480ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-  @keyframes course-done { to { opacity: 0.72; } }
-  .time-node.now { padding: 2px 3px; background: rgba(234, 88, 12, 0.1); border-radius: 6px; }
-  .time-node.now .dot { background: var(--accent-orange); border-color: var(--accent-orange); box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.2); animation: pulse 2s infinite; }
-  .time-node.now .name { color: var(--text-main); font-weight: 800; }
-  .time-node.now .time { color: var(--accent-orange); font-weight: 800; }
-  .time-node.just-ended { flex-grow: 2.2; padding: 2px 3px; background: rgba(2, 132, 199, 0.1); border-radius: 6px; animation: just-ended-breathe 1.8s ease-in-out infinite; }
-  @keyframes just-ended-breathe { 0%, 100% { filter: saturate(1); } 50% { filter: saturate(1.35); } }
-  .time-node.just-ended .dot { background: var(--accent-cyan); border-color: var(--accent-cyan); box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.18); }
-  .time-node.just-ended .name { color: var(--text-main); font-weight: 800; }
-  .time-node.just-ended .time { color: var(--accent-cyan); font-weight: 800; }
-  .time-node.ending { padding: 2px 3px; background: rgba(234, 88, 12, 0.06); border-radius: 6px; animation: ending-slide 900ms ease-in-out infinite alternate; }
-  .time-node.ending .dot { background: var(--accent-orange); border-color: var(--accent-orange); box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.15); }
-  .time-node.ending .time { color: var(--accent-orange); font-weight: 800; }
-  .time-node.empty { flex-grow: 1.2; padding: 2px 3px; background: rgba(148, 163, 184, 0.12); border-radius: 6px; }
-  .time-node.empty .dot { background: var(--bg-card); border-color: var(--text-muted); box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.18); }
-  .time-node.empty .time { color: var(--text-muted); }
-  .time-node.empty .name { color: var(--text-main); font-weight: 800; }
-  @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.2); } 50% { box-shadow: 0 0 0 5px rgba(234, 88, 12, 0.08); } }
-  @keyframes ending-slide {
-    0% { opacity: 1; }
-    100% { opacity: 0.72; }
-  }
-  @keyframes pulse-monochrome { 0%, 100% { box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.2); } 50% { box-shadow: 0 0 0 5px rgba(0, 0, 0, 0.08); } }
-
-  .timeline-container { order: 1; }
-  .time-container {
-    grid-column: 3; grid-row: 1; position: relative; right: auto; bottom: auto;
-    width: 100%; height: 44px; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; border-left: 1px solid var(--border-light);
-    border-right: 1px solid var(--border-light); overflow: hidden; font-family: var(--font-mono);
-    animation: time-enter 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  .time-clock { font-size: calc(16px * var(--fs-scale)); font-weight: 800; line-height: 1; color: var(--text-main); font-variant-numeric: tabular-nums; }
-  .time-date-row { display: flex; align-items: center; gap: 4px; white-space: nowrap; flex-shrink: 0; }
-  .time-date { margin-top: 4px; font-size: calc(10px * var(--fs-scale)); font-weight: 700; color: var(--text-sub); white-space: nowrap; }
-  @keyframes time-enter { from { opacity: 0; } to { opacity: 1; } }
-  .time-container.course-state-entered { animation: time-enter 500ms ease-out both; }
-  .course-state-entered { animation: course-state-change 480ms ease-out both; }
-  @keyframes course-state-change { from { opacity: 0.55; filter: brightness(1.25); } to { opacity: 1; filter: brightness(1); } }
-  .time-container.seconds-visible .time-clock::after { content: attr(data-seconds); color: var(--text-sub); font-size: 13px; }
-
-  .weather-container { grid-column: 2; grid-row: 1; position: relative; right: auto; bottom: auto; height: 44px; width: 150px; max-width: 150px; display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; padding: 0; margin: 0 0 0 auto; border-left: 1px solid var(--border-light); z-index: 15; overflow: hidden; }
-  .weather-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
-  .weather-icon { color: var(--accent-cyan); display: flex; align-items: center; flex-shrink: 0; }
-  .weather-icon svg { width: 24px; height: 24px; }
-  .weather-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; overflow: hidden; }
-  .weather-info .temp { font-family: var(--font-mono); font-size: calc(17px * var(--fs-scale)); font-weight: 800; line-height: 1.1; white-space: nowrap; }
-  .weather-info .desc { font-size: calc(10px * var(--fs-scale)); color: var(--text-sub); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: none; line-height: 1.2; }
-  .weather-warning {
-    --warning-color: var(--accent-red);
-    color: var(--warning-color); font-size: 12px; font-weight: 800; display: flex;
-    align-items: center; gap: 4px; padding: 4px 6px; border: none; border-radius: 6px;
-    font-family: inherit; user-select: none; max-width: 88px; overflow: hidden;
-    background: color-mix(in srgb, var(--warning-color) 8%, transparent);
-    animation: warning-alert 1.2s ease-in-out infinite; flex-shrink: 0;
-  }
-  .weather-warning span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .weather-warning svg { width: 16px; height: 16px; flex-shrink: 0; animation: warning-shake 1.2s ease-in-out infinite; }
-  .weather-container.no-warning { justify-content: flex-start; }
-  .weather-container.no-warning .weather-warning { display: none; }
-  .widget-content { grid-template-columns: minmax(0, 1fr) minmax(150px, calc(150px + var(--weather-extra, 0px))) calc(108px + var(--time-extra, 0px)); }
-  .widget-content.no-warning { grid-template-columns: minmax(0, 1fr) minmax(150px, calc(150px + var(--weather-extra, 0px))) calc(108px + var(--time-extra, 0px)); }
-  .weather-container, .widget-content .weather-container { width: 100%; max-width: none; }
-  .weather-container .weather-main { flex-shrink: 0; overflow: visible; }
-  .weather-info { min-width: 0; }
-  .weather-warning { flex-shrink: 0; }
-  @keyframes warning-alert {
-    0%, 100% { background: color-mix(in srgb, var(--warning-color) 8%, transparent); box-shadow: 0 0 0 0 color-mix(in srgb, var(--warning-color) 0%, transparent); }
-    50% { background: color-mix(in srgb, var(--warning-color) 16%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--warning-color) 8%, transparent); }
-  }
-  @keyframes warning-shake {
-    0%, 100% { transform: rotate(0deg); }
-    20%, 60% { transform: rotate(-8deg); }
-    40%, 80% { transform: rotate(8deg); }
-  }
-  @media (max-width: 1100px) {
-    .widget-content { grid-template-columns: minmax(0, 1fr) minmax(140px, calc(140px + var(--weather-extra, 0px))) calc(92px + var(--time-extra, 0px)); padding: 0 96px 0 10px; column-gap: 6px; }
-    .timeline-container { grid-column: 1; }
-    .window-controls { gap: 0; }
-    .refresh-hint { width: 16px; }
-    .time-container { width: 100%; }
-    .time-clock { font-size: 15px; }
-    .weather-container { width: 140px; height: 44px; padding: 0; gap: 4px; }
-    .weather-info .desc { max-width: none; }
-    .weather-warning { max-width: 72px; font-size: 11px; }
-    #view-main.hide-timeline .widget-content,
-    #view-main.hide-timeline .widget-content.no-warning,
-    #view-main.hide-weather .widget-content,
-    #view-main.hide-weather .widget-content.no-warning,
-    #view-main.hide-weather.hide-timeline .widget-content {
-      grid-template-columns: minmax(0, 1fr) calc(92px + var(--time-extra, 0px));
-    }
-  }
-  @media (max-width: 900px) {
-    .widget-content { grid-template-columns: minmax(0, 1fr) minmax(130px, calc(130px + var(--weather-extra, 0px))) calc(78px + var(--time-extra, 0px)); padding: 0 82px 0 8px; column-gap: 4px; }
-    .timeline-container { grid-column: 1; }
-    .window-controls { width: 96px; }
-    .time-container { width: 100%; }
-    .time-clock { font-size: 14px; }
-    .time-date { font-size: 9px; }
-    .weather-container { width: 130px; }
-    .weather-icon { display: none; }
-    .weather-info .desc { max-width: none; }
-    .weather-warning { max-width: 62px; font-size: 10px; padding: 3px 4px; }
-    #view-main.hide-timeline .widget-content,
-    #view-main.hide-timeline .widget-content.no-warning,
-    #view-main.hide-weather .widget-content,
-    #view-main.hide-weather .widget-content.no-warning,
-    #view-main.hide-weather.hide-timeline .widget-content {
-      grid-template-columns: minmax(0, 1fr) calc(78px + var(--time-extra, 0px));
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .weather-warning, .weather-warning svg { animation: none; }
-  }
 
   #view-settings {
     position: absolute; top: 4px; left: 4px; right: 4px; bottom: 4px;
@@ -373,25 +170,25 @@
     overflow: hidden; z-index: 999;
     box-sizing: border-box;
   }
+  #view-settings.settings-embedded {
+    position: static; scale: none; transform: none;
+    border: none; border-radius: 0; box-shadow: none;
+    overflow: hidden; z-index: auto; width: 100%;
+    flex: 1 1 auto; min-height: 0;
+    background: var(--bg-card);
+  }
+  #view-settings.settings-embedded.hidden { display: flex !important; }
+  #view-settings.settings-embedded .settings-body { overflow-y: auto; }
   
   .hidden { display: none !important; }
 
   html.ui-booting #view-main,
   html.ui-booting #view-settings,
   html.ui-booting #view-onboarding { visibility: hidden !important; }
-  body.settings-window-mode { background: transparent; }
   body.onboarding-window-mode { background: transparent; }
   body.onboarding-window-mode #view-main { display: none !important; }
-  /* 子窗口首帧保持透明，避免先闪出空窗或白底再落定内容 */
-  html.ui-booting:has(> body.settings-window-mode),
   html.ui-booting:has(> body.onboarding-window-mode) { background: transparent !important; }
-  html.ui-booting body.settings-window-mode,
   html.ui-booting body.onboarding-window-mode { opacity: 0 !important; }
-  /* 设置窗口与主窗口一致，四边留 4px 透明以显示圆角 */
-  body.settings-window-mode #view-settings { border-radius: 10px; }
-  body.settings-window-mode .settings-header {
-    border-top-left-radius: 9px; border-top-right-radius: 9px;
-  }
   body.onboarding-window-mode #view-onboarding { border-radius: 10px; }
   body.onboarding-window-mode .onboarding-header {
     border-top-left-radius: 9px; border-top-right-radius: 9px;
@@ -406,35 +203,6 @@
   @media (prefers-reduced-motion: reduce) {
     .tab-content.active { animation: none; }
   }
-
-  #custom-bottom-info {
-    position: absolute; left: 12px; right: 12px; z-index: 20;
-    top: auto; bottom: calc(4px - var(--bottom-offset, 0px));
-    min-height: 16px; text-align: right; pointer-events: none;
-    display: flex; align-items: center; justify-content: flex-end;
-    color: var(--text-muted); font-size: 10px; line-height: 16px; font-weight: 700;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  #custom-bottom-info.pos-left { justify-content: flex-start; }
-  #custom-bottom-info.pos-center { justify-content: center; }
-  #custom-bottom-info.pos-right { justify-content: flex-end; }
-  #custom-bottom-info:empty { display: none; }
-  #custom-bottom-info.force-hidden { display: none; }
-  #view-main.hide-weather .weather-container { display: none; }
-  #view-main.hide-timeline .timeline-container { display: none; }
-  #view-main.hide-timeline .widget-content,
-  #view-main.hide-timeline .widget-content.no-warning {
-    grid-template-columns: minmax(0, 1fr) calc(108px + var(--time-extra, 0px));
-  }
-  #view-main.hide-timeline .weather-container { grid-column: 1; }
-  #view-main.hide-timeline .time-container { grid-column: 2; border-left: 1px solid var(--border-light); }
-  #view-main.hide-weather .widget-content,
-  #view-main.hide-weather .widget-content.no-warning {
-    grid-template-columns: minmax(0, 1fr) calc(108px + var(--time-extra, 0px));
-  }
-  #view-main.hide-weather .timeline-container { grid-column: 1; }
-  #view-main.hide-weather .time-container { grid-column: 2; border-left: 1px solid var(--border-light); }
-  #view-main.hide-weather.hide-timeline .widget-content { grid-template-columns: minmax(0, 1fr) calc(108px + var(--time-extra, 0px)); }
 
   .about-meta { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; font-size: calc(13px * var(--fs-scale)); }
   .about-meta { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 8px 12px; font-size: calc(13px * var(--fs-scale)); }
@@ -472,16 +240,14 @@
   @keyframes update-progress-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
   .update-progress-text { margin-top: 4px; color: var(--text-muted); font-size: 11px; }
   .placeholder-help { color: var(--text-muted); font-size: calc(12px * var(--fs-scale)); line-height: 1.7; }
-  .placeholder-details { margin-top: 8px; border: 1px solid var(--border-light); border-radius: 8px; background: var(--bg-card); }
-  .placeholder-details summary { min-height: 44px; padding: 12px 14px; cursor: pointer; font-size: calc(13px * var(--fs-scale)); font-weight: 800; color: var(--text-main); }
-  .placeholder-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; padding: 0 14px 10px; }
+  .placeholder-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; padding: 0; }
   .placeholder-group { min-width: 0; }
   .placeholder-group h4 { margin: 0 0 6px; font-size: calc(11px * var(--fs-scale)); font-weight: 800; color: var(--text-muted); letter-spacing: 0.04em; }
   .placeholder-chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .placeholder-token { min-height: var(--control-height); height: var(--control-height); max-width: 100%; padding: 0 9px; border: 1px solid var(--border-light); border-radius: var(--control-radius); background: var(--bg-app); color: var(--accent-cyan); font-family: var(--font-mono); font-size: calc(12px * var(--fs-scale)); font-weight: 800; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .placeholder-token:hover { border-color: var(--accent-cyan); background: color-mix(in srgb, var(--accent-cyan) 8%, var(--bg-card)); }
   .placeholder-token:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent-cyan) 40%, transparent); outline-offset: 2px; }
-  .placeholder-example { margin: 0; padding: 8px 14px 12px; color: var(--text-muted); font-size: calc(12px * var(--fs-scale)); }
+  .placeholder-example { margin: 8px 0 0; color: var(--text-muted); font-size: calc(12px * var(--fs-scale)); }
   .placeholder-example code { font-family: var(--font-mono); word-break: break-all; }
   .subject-manager-details { margin-bottom: 8px; border: 1px solid var(--border-light); border-radius: 6px; background: var(--bg-card); }
   .subject-manager-details summary { min-height: 40px; padding: 10px 12px; cursor: pointer; font-size: calc(13px * var(--fs-scale)); font-weight: 800; }
@@ -703,26 +469,9 @@
     background: color-mix(in srgb, var(--accent-red) 6%, transparent);
   }
 
-  .settings-header { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--border-light); background: var(--bg-app); flex-shrink: 0; min-height: 56px; flex-wrap: nowrap; }
+  .settings-header { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 10px; border-bottom: 1px solid var(--border-light); background: var(--bg-app); flex-shrink: 0; min-height: 46px; flex-wrap: nowrap; }
   
-  .settings-drag-handle {
-    flex: 0 1 24px; align-self: stretch; min-width: 24px; min-height: 56px;
-    display: flex; align-items: center; justify-content: flex-start;
-    cursor: grab; user-select: none; -webkit-user-select: none;
-    -webkit-app-region: drag; touch-action: none;
-  }
-  .settings-drag-handle:active { cursor: grabbing; }
-  .settings-drag-handle::before {
-    content: ''; width: 24px; height: 4px; margin-left: 2px; border-radius: 2px;
-    background: var(--border-light); opacity: 0.9;
-  }
-  .settings-drag-handle:hover::before { background: var(--accent-cyan); opacity: 1; }
   .settings-tabs { display: flex; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .settings-drag-spacer { flex: 1 1 auto; align-self: stretch; min-width: 12px; cursor: grab; -webkit-app-region: drag; }
-  .settings-drag-spacer:active { cursor: grabbing; }
-  /* 吸附置顶时区域不可用，但要让鼠标命中落在内边距上，交给 JS 手动 beginDrag */
-  body.snap-locked .settings-drag-handle,
-  body.snap-locked .settings-drag-spacer { cursor: default; -webkit-app-region: no-drag; }
   .settings-tabs::-webkit-scrollbar { display: none; }
   .settings-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: nowrap; flex-shrink: 0; }
 
@@ -757,6 +506,8 @@
     display: none;
   }
   .custom-select.open .custom-select-panel { display: block; animation: select-pop 120ms ease-out; }
+  .custom-select-panel.is-open { display: block; animation: select-pop 120ms ease-out; }
+  .custom-select-panel.is-open.cb-drop-up { animation-name: select-pop-up; }
   @keyframes select-pop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
   @keyframes select-pop-up { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
   .custom-select.drop-up .custom-select-panel { animation-name: select-pop-up; }
@@ -834,26 +585,25 @@
   .tab-btn:hover { background: color-mix(in srgb, var(--accent-cyan) 6%, transparent); color: var(--text-main); }
   .tab-btn.active { background: var(--bg-card); color: var(--accent-cyan); box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
 
-  .settings-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 12px; position: relative; }
+  .settings-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 8px 10px 10px; position: relative; }
   .settings-body > .tab-content { min-height: 0; }
 
   .settings-section {
-    margin-bottom: 10px; border: 1px solid var(--border-light); border-radius: 8px;
+    margin-bottom: 8px; border: 1px solid var(--border-light); border-radius: 8px;
     background: var(--bg-card); overflow: hidden;
   }
   .settings-section:last-child { margin-bottom: 0; }
   .settings-section-title {
-    margin: 0; padding: 8px 12px; font-size: calc(12px * var(--fs-scale));
+    margin: 0; padding: 6px 10px; font-size: calc(12px * var(--fs-scale));
     font-weight: 800; letter-spacing: 0.02em; color: var(--text-main);
     background: var(--bg-app); border-bottom: 1px solid var(--border-light);
   }
-  .settings-section-body { padding: 10px; }
+  .settings-section-body { padding: 8px; }
   .settings-section-body > .form-group:last-child,
   .settings-section-body > .form-row:last-child,
   .settings-section-body > .form-row:last-child .form-group { margin-bottom: 0; }
-  .settings-footer { flex-shrink: 0; display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--border-light); background: var(--bg-app); }
+  .settings-footer { flex-shrink: 0; display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--border-light); background: var(--bg-app); }
   .settings-footer .btn { width: auto; min-width: 96px; height: var(--control-height); padding: 0 18px; flex: 0 0 auto; }
-  .settings-footer #btn-save-settings { min-width: 160px; }
   .settings-footer .btn:disabled { opacity: 0.45; cursor: default; filter: grayscale(1); }
   .settings-footer .btn-secondary:disabled { opacity: 0.45; filter: none; }
   
@@ -900,11 +650,43 @@
   .course-header .day-selector .day-btn { min-width: 62px; height: 34px; font-size: calc(13px * var(--fs-scale)); font-weight: 800; }
 
   .switch-row {
-    display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 6px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    min-height: 34px; margin-bottom: 6px; padding: 0 2px;
     font-size: calc(13px * var(--fs-scale)); font-weight: 600; color: var(--text-main);
     cursor: pointer; user-select: none;
   }
   .switch-hint { color: var(--text-muted); font-size: calc(11px * var(--fs-scale)); font-weight: 500; line-height: 1.5; }
+
+  /* 标准滑动开关：左侧纯标签，右侧开关 */
+  .switch-row .toggle-source { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; clip-path: inset(50%); }
+  .toggle-switch {
+    position: relative; flex: 0 0 auto; width: 40px; height: 22px; padding: 0;
+    border-radius: 999px; border: 1px solid var(--border-light); background: var(--border-light);
+    cursor: pointer; transition: background 160ms ease, border-color 160ms ease; outline: none;
+  }
+  .toggle-switch-knob {
+    position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22); transition: transform 160ms ease;
+  }
+  .toggle-switch.is-on { background: var(--accent-cyan); border-color: var(--accent-cyan); }
+  .toggle-switch.is-on .toggle-switch-knob { transform: translateX(18px); }
+  .toggle-switch:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent-cyan) 45%, transparent); outline-offset: 2px; }
+
+  .profile-toggle-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 24px; align-items: start; }
+  .profile-toggle-group { min-width: 0; }
+  .profile-toggle-group-title {
+    margin: 0 0 4px; font-size: calc(11px * var(--fs-scale)); font-weight: 800;
+    color: var(--text-muted); letter-spacing: 0.04em;
+  }
+  @media (max-width: 720px) {
+    .profile-toggle-groups { grid-template-columns: 1fr; }
+  }
+  #tab-bottom.active > #block-order-section { grid-column: 1 / -1; }
+  .block-order-list { display: flex; flex-direction: column; gap: 4px; }
+  .block-order-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--border-light); border-radius: 6px; background: var(--bg-app); }
+  .block-order-name { font-size: calc(13px * var(--fs-scale)); font-weight: 700; color: var(--text-main); }
+  .block-order-actions { display: flex; gap: 6px; }
+  .block-order-btn { width: 36px; min-width: 36px; height: 30px; min-height: 30px; padding: 0; font-size: 14px; }
   .segmented { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--border-light); border-radius: 7px; background: var(--bg-app); }
   .segmented-btn {
     min-width: 56px; height: 28px; padding: 0 10px; border: none; border-radius: 5px;
@@ -914,8 +696,8 @@
   .segmented-btn:hover { background: color-mix(in srgb, var(--accent-cyan) 8%, transparent); color: var(--text-main); }
   .segmented-btn.active { background: var(--bg-card); color: var(--accent-cyan); box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
 
-  .form-group { margin-bottom: 10px; }
-  .form-group label { display: block; font-size: calc(12px * var(--fs-scale)); font-weight: 600; color: var(--text-sub); margin-bottom: 6px; }
+  .form-group { margin-bottom: 8px; }
+  .form-group label { display: block; font-size: calc(12px * var(--fs-scale)); font-weight: 600; color: var(--text-sub); margin-bottom: 4px; }
   .form-group input, .form-group textarea { width: 100%; padding: 8px 12px; border: 1px solid var(--border-light); border-radius: 5px; font-size: calc(13px * var(--fs-scale)); outline: none; height: 36px; background: var(--bg-card); color: var(--text-main); }
   .form-group select { width: 100%; height: 36px; padding: 6px 10px; border: 1px solid var(--border-light); border-radius: 5px; background: var(--bg-card); color: var(--text-main); font-size: calc(13px * var(--fs-scale)); }
   .form-group input[type="color"] { padding: 3px; }
@@ -931,7 +713,10 @@
   }
   .form-group textarea { height: auto; min-height: 100px; resize: none; font-family: var(--font-mono); font-size: calc(12px * var(--fs-scale)); }
   .form-group input:focus, .form-group textarea:focus { border-color: var(--accent-cyan); }
-  .form-group input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 32px; padding: 0; border: none; background: transparent; cursor: pointer; }
+  .settings-body input, .settings-body textarea, .settings-body select {
+    user-select: text; -webkit-user-select: text;
+  }
+  .form-group input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 32px; padding: 0; border: none; background: transparent; cursor: pointer; touch-action: pan-y; }
   .form-group input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--border-light); }
   .form-group input[type="range"]::-webkit-slider-thumb {
     -webkit-appearance: none; appearance: none; width: 20px; height: 20px; margin-top: -7px;
@@ -950,6 +735,10 @@
   .font-preview-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-sub); font-weight: 700; line-height: 1.25; }
   .font-preview-meta { flex-shrink: 0; font-family: var(--font-mono); font-size: calc(11px * var(--fs-scale)); font-weight: 800; color: var(--accent-cyan); }
   .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: end; gap: 8px 10px; }
+  .form-row.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (max-width: 420px) {
+    .form-row.two-col { grid-template-columns: minmax(0, 1fr); }
+  }
   .form-row .col { min-width: 0; }
   .profile-save-actions { display: flex; flex-direction: row; align-items: flex-end; gap: 6px; }
   .profile-save-actions .btn { flex: 1 1 auto; min-width: 92px; height: 36px; }
@@ -1062,8 +851,6 @@
   .course-actions-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 2px; }
   .course-actions-group { display: flex; align-items: center; gap: 8px; margin-left: auto; }
   .course-actions-group .btn { height: var(--control-height); min-height: var(--control-height); padding: 0 14px; }
-  .save-state { margin-right: auto; color: var(--accent-orange); font-size: calc(12px * var(--fs-scale)); font-weight: 700; }
-  .save-state[hidden] { display: none !important; }
   .course-empty-state b { color: var(--text-main); font-size: calc(14px * var(--fs-scale)); }
   .course-adjusted-tag { flex: 0 0 auto; align-self: center; padding: 1px 6px; border-radius: 4px; background: color-mix(in srgb, var(--accent-orange) 14%, transparent); color: var(--accent-orange); font-size: calc(10px * var(--fs-scale)); font-weight: 800; line-height: 1.5; white-space: nowrap; }
   .course-name-summary { min-width: 0; font-size: calc(16px * var(--fs-scale)); font-weight: 800; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
@@ -1111,26 +898,29 @@
   .course-custom-confirm { height: var(--control-height); min-height: var(--control-height); padding: 0 10px; border: 1px solid var(--accent-cyan); border-radius: var(--control-radius); background: var(--accent-cyan); color: #fff; font-size: calc(13px * var(--fs-scale)); cursor: pointer; }
   .course-time-range { width: min(500px, 100%); min-width: 300px; display: flex; flex-direction: column; gap: 6px; }
   .course-time-range-labels { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; align-items: center; }
-  .course-range-value { min-height: 46px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 3px 8px; border: 1px solid var(--border-light); border-radius: 6px; background: var(--bg-app); color: var(--text-sub); font-size: calc(11px * var(--fs-scale)); line-height: 1.2; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; transition: border-color 120ms ease, background-color 120ms ease; }
+  .course-range-value { min-height: 46px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 3px 8px; border: 1px solid var(--border-light); border-radius: 6px; background: var(--bg-app); color: var(--text-sub); font-size: calc(11px * var(--fs-scale)); line-height: 1.2; cursor: pointer; user-select: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: border-color 120ms ease, background-color 120ms ease; }
   .course-range-value:hover { border-color: color-mix(in srgb, var(--accent-cyan) 40%, var(--border-light)); }
   .course-range-value.active { border-color: var(--accent-cyan); background: color-mix(in srgb, var(--accent-cyan) 9%, var(--bg-card)); }
   .course-range-value b { min-width: 0; color: var(--text-main); font-family: var(--font-mono); font-size: calc(15px * var(--fs-scale)); line-height: 1.1; font-variant-numeric: tabular-nums; }
   .course-range-value b.course-range-editable { cursor: text; border-bottom: 1px dashed transparent; }
   .course-range-value b.course-range-editable:hover { border-bottom-color: color-mix(in srgb, var(--accent-cyan) 55%, transparent); }
   .course-range-input { width: 5.2ch; height: 24px; padding: 0 2px; border: 1px solid var(--accent-cyan); border-radius: 5px; background: var(--bg-card); color: var(--text-main); font-family: var(--font-mono); font-size: calc(13px * var(--fs-scale)); font-weight: 800; text-align: center; outline: none; }
+  .course-range-value .course-range-input { width: 5.6ch; height: 24px; padding: 0 2px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--text-main); font-family: var(--font-mono); font-size: calc(15px * var(--fs-scale)); font-weight: 800; line-height: 1.1; text-align: center; outline: none; font-variant-numeric: tabular-nums; touch-action: manipulation; }
+  .course-range-value .course-range-input:hover { border-bottom-color: color-mix(in srgb, var(--accent-cyan) 55%, transparent); }
+  .course-range-value .course-range-input:focus { border-color: var(--accent-cyan); background: var(--bg-card); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-cyan) 22%, transparent); }
   .course-range-value span { white-space: nowrap; font-size: calc(10px * var(--fs-scale)); font-weight: 700; line-height: 1.2; }
   .course-range-duration { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 0 4px; color: var(--text-muted); font-size: calc(10px * var(--fs-scale)); font-weight: 700; white-space: nowrap; }
   .course-range-duration b { color: var(--accent-cyan); font-size: calc(12px * var(--fs-scale)); font-weight: 800; }
 
-  .course-time-range-track { --range-start: 0%; --range-end: 100%; position: relative; width: 100%; height: 40px; cursor: pointer; touch-action: none; outline: none; }
+  .course-time-range-track { --range-start: 0%; --range-end: 100%; position: relative; width: 100%; height: 40px; cursor: pointer; touch-action: none; outline: none; user-select: none; -webkit-user-select: none; }
   .course-time-range-rail { position: absolute; left: 0; right: 0; top: 17px; height: 5px; border-radius: 3px; background: var(--border-light); }
   .course-time-range-fill { position: absolute; left: var(--range-start); right: calc(100% - var(--range-end)); top: 17px; height: 5px; border-radius: 3px; background: var(--accent-cyan); }
-  .course-time-range-thumb { position: absolute; top: 3px; width: 32px; height: 32px; margin-left: -16px; border-radius: 50%; background: transparent; cursor: grab; touch-action: none; outline: none; }
-  .course-time-range-thumb::after { content: ''; position: absolute; left: 7px; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--bg-card); box-shadow: 0 1px 5px rgba(0,0,0,0.18); }
+  .course-time-range-thumb { position: absolute; top: -1px; width: 40px; height: 40px; margin-left: -20px; border-radius: 50%; background: transparent; cursor: grab; touch-action: none; outline: none; }
+  .course-time-range-thumb::after { content: ''; position: absolute; left: 11px; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--bg-card); box-shadow: 0 1px 5px rgba(0,0,0,0.18); }
   .course-time-range-thumb.start { left: var(--range-start); }
   .course-time-range-thumb.end { left: var(--range-end); }
-  .course-time-range-thumb.start::after { top: 0; background: var(--accent-blue, #2563EB); }
-  .course-time-range-thumb.end::after { top: 9px; background: var(--accent-green, #059669); }
+  .course-time-range-thumb.start::after { top: 2px; background: var(--accent-blue, #2563EB); }
+  .course-time-range-thumb.end::after { top: 10px; background: var(--accent-green, #059669); }
   .course-time-range-thumb:active { cursor: grabbing; }
   .course-time-range-thumb.start:active::after,
   .course-time-range-thumb.start:focus-visible::after { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent-blue, #2563EB) 24%, transparent); }
@@ -1211,30 +1001,29 @@
   </div>
 
   <div id="view-main">
-    <div class="window-controls">
-      <div id="refresh-hint" class="refresh-hint" title="正在刷新天气"><span class="refresh-dot"></span></div>
-      <button id="btn-settings" class="icon-btn" title="设置">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-      </button>
-      <button id="btn-refresh" class="icon-btn" title="刷新数据">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21v-5h-5"/></svg>
-      </button>
-      <button id="btn-close" class="icon-btn close-btn" title="关闭">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-      </button>
-    </div>
-
-    <div id="custom-bottom-info" aria-live="polite"></div>
     <div class="widget-content" id="main-view">
-      <div class="timeline-container" id="timeline"></div>
-      <div class="time-container" id="time-display" aria-label="当前时间">
-        <div class="time-clock" id="time-clock">--:--</div>
-        <div class="time-date-row" id="time-date-row">
-          <div class="time-date" id="time-date">----</div>
-        </div>
+      <div class="main-brand" id="main-brand">ClassBroom</div>
+      <div class="widget-block timeline-container" id="timeline" data-block="timeline"></div>
+      <div class="widget-block clock-container" id="clock-block" data-block="clock"></div>
+      <div class="widget-block date-container" id="date-block" data-block="date"></div>
+      <div class="widget-block weather-container" id="weather" data-block="weather"></div>
+      <div class="widget-block" id="bottom-info-block" data-block="bottom">
+        <div id="custom-bottom-info" aria-live="polite"></div>
       </div>
-      <div class="weather-container" id="weather"></div>
+      <div class="widget-block window-controls" data-block="controls">
+        <div id="refresh-hint" class="refresh-hint" title="正在刷新天气"><span class="refresh-dot"></span></div>
+        <button id="btn-settings" class="icon-btn" title="设置">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        </button>
+        <button id="btn-refresh" class="icon-btn" title="刷新数据">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21v-5h-5"/></svg>
+        </button>
+        <button id="btn-close" class="icon-btn close-btn" title="关闭">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
     </div>
+    <div id="settings-panel" class="settings-inline" hidden></div>
   </div>
 
   <div id="view-onboarding" class="hidden">
@@ -1293,15 +1082,12 @@
 
   <div id="view-settings" class="hidden">
     <div id="settings-header" class="settings-header">
-      <div class="settings-drag-handle" id="settings-drag-handle" title="按住拖动窗口"></div>
       <div class="settings-tabs">
         <button class="tab-btn active" data-target="main" type="button">主界面</button>
         <button class="tab-btn" data-target="weather" type="button">天气</button>
         <button class="tab-btn" data-target="courses" type="button">课表</button>
-        <button class="tab-btn" data-target="bottom" type="button">显示与文本</button>
         <button class="tab-btn" data-target="about" type="button">关于</button>
       </div>
-      <div class="settings-drag-spacer" aria-hidden="true"></div>
       <div id="settings-actions" class="settings-actions">
         <input type="hidden" id="input-theme" value="default">
         <div class="settings-more" id="settings-more">
@@ -1330,28 +1116,37 @@
         <section class="settings-section">
           <h3 class="settings-section-title">窗口与界面</h3>
           <div class="settings-section-body">
-            <div class="form-row">
+            <div class="form-row two-col">
               <div class="form-group col">
                 <label for="input-ui-scale">界面缩放（DPI）</label>
                 <input type="range" id="input-ui-scale" min="80" max="150" step="5" value="100">
                 <div class="range-value" id="ui-scale-label">100%</div>
               </div>
               <div class="form-group col">
-                <label for="input-main-window-width">主页面拓展宽度</label>
-                <input type="range" id="input-main-window-width" min="1400" max="1920" step="20" value="1400">
-                <div class="range-value" id="main-window-width-label">1400px</div>
+                <label for="input-main-height-percent">主页高度（占屏幕）</label>
+                <input type="range" id="input-main-height-percent" min="4" max="15" step="1" value="7">
+                <div class="range-value" id="main-height-percent-label">7%</div>
               </div>
             </div>
-            <div class="switch-hint">界面缩放只影响应用，不会修改 Windows 显示；拓展宽度决定主界面可自动加宽的上限（超出屏幕时自动收缩）</div>
             <label class="switch-row" for="input-snap-to-top"><input type="checkbox" id="input-snap-to-top">吸附到屏幕顶部</label>
             <div class="switch-hint">开启后主窗口固定在屏幕顶部</div>
           </div>
         </section>
 
         <section class="settings-section">
+          <h3 class="settings-section-title">主题</h3>
+          <div class="settings-section-body">
+            <div class="form-group">
+              <label>配色主题</label>
+              <div class="custom-select" id="select-theme" data-input="input-theme" data-placeholder="默认"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section">
           <h3 class="settings-section-title">字体</h3>
           <div class="settings-section-body">
-            <div class="form-row">
+            <div class="form-row two-col">
               <div class="form-group col">
                 <label>全局字体</label>
                 <div class="custom-select" id="select-font-family" data-input="input-font-family" data-placeholder="跟随系统"></div>
@@ -1359,31 +1154,15 @@
               </div>
               <div class="form-group col">
                 <label for="input-font-size-scale">全局字号缩放</label>
-                <input type="range" id="input-font-size-scale" min="80" max="150" step="5" value="100">
+                <input type="number" id="input-font-size-scale" min="80" max="150" step="5" value="100">
                 <div class="range-value" id="font-size-scale-label">100%</div>
-                <div class="switch-hint">影响全部界面文字</div>
               </div>
             </div>
             <div class="form-row">
               <div class="form-group col">
-                <label>课程字体</label>
-                <div class="custom-select" id="select-course-font" data-input="input-course-font" data-placeholder="跟随全局"></div>
-                <input type="hidden" id="input-course-font" value="">
-              </div>
-              <div class="form-group col">
                 <label for="input-course-font-size">课程字号</label>
-                <input type="range" id="input-course-font-size" min="12" max="32" step="1" value="15">
+                <input type="number" id="input-course-font-size" min="12" max="32" step="1" value="15">
                 <div class="range-value" id="course-font-size-label">15 px</div>
-              </div>
-            </div>
-            <div class="font-preview" id="font-preview" aria-live="polite">
-              <div class="font-preview-line">
-                <span class="font-preview-text" id="font-preview-course">语文 · 数学 · 英语 · 物理</span>
-                <span class="font-preview-meta" id="font-preview-course-meta">15 px</span>
-              </div>
-              <div class="font-preview-line">
-                <span class="font-preview-sub" id="font-preview-ui">主界面文本示例 12:30 · 晴 26℃</span>
-                <span class="font-preview-meta" id="font-preview-ui-meta">100%</span>
               </div>
             </div>
           </div>
@@ -1437,9 +1216,13 @@
               <div id="location-search-status" class="switch-hint" role="status" aria-live="polite"></div>
             </div>
             <div class="form-row">
-              <div class="form-group col"><label for="input-location">经纬度（经度,纬度）</label><input type="text" id="input-location" autocomplete="off" spellcheck="false" placeholder="例如: xx.xx,xx.xx"></div>
+              <div class="form-group col"><label for="input-longitude">经度</label><input type="text" id="input-longitude" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="例如: 116.39"></div>
+              <div class="form-group col"><label for="input-latitude">纬度</label><input type="text" id="input-latitude" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="例如: 39.90"></div>
+            </div>
+            <div class="form-row">
               <div class="form-group col"><label for="input-real-location">地区名称</label><input type="text" id="input-real-location" autocomplete="off" placeholder="用于显示，可留空"></div>
             </div>
+            <input type="hidden" id="input-location">
             <div class="form-group"><label for="input-weather-refresh-minutes">自动刷新间隔（分钟）</label><input type="number" id="input-weather-refresh-minutes" autocomplete="off" min="1" max="1440" step="1" value="10"></div>
           </div>
         </section>
@@ -1518,46 +1301,22 @@
 
       <div class="tab-content" id="tab-bottom">
         <section class="settings-section">
-          <h3 class="settings-section-title">显示方案</h3>
+          <h3 class="settings-section-title">界面配置</h3>
           <div class="settings-section-body">
-            <div class="form-row">
-              <div class="form-group col">
-                <label for="select-display-profile-edit">选择方案</label>
-                <select id="select-display-profile-edit"><option value="">新建方案</option></select>
+            <div class="profile-toggle-groups">
+              <div class="profile-toggle-group">
+                <div class="profile-toggle-group-title">顶部栏</div>
+                <label class="switch-row" for="input-profile-show-weather"><input type="checkbox" id="input-profile-show-weather" checked>天气</label>
+                <label class="switch-row" for="input-profile-show-timeline"><input type="checkbox" id="input-profile-show-timeline" checked>课表</label>
+                <label class="switch-row" for="input-profile-show-clock"><input type="checkbox" id="input-profile-show-clock">时钟</label>
+                <label class="switch-row" for="input-profile-show-date"><input type="checkbox" id="input-profile-show-date">日期</label>
+                <label class="switch-row" for="input-profile-show-seconds"><input type="checkbox" id="input-profile-show-seconds" checked>显示秒数</label>
               </div>
-              <div class="form-group col">
-                <label for="input-display-profile-name">方案名称</label>
-                <input id="input-display-profile-name" type="text" placeholder="例如：考试模式">
+              <div class="profile-toggle-group">
+                <div class="profile-toggle-group-title">底部栏</div>
+                <label class="switch-row" for="input-profile-show-course-time"><input type="checkbox" id="input-profile-show-course-time" checked>课程时间</label>
+                <label class="switch-row" for="input-profile-show-bottom"><input type="checkbox" id="input-profile-show-bottom" checked>底部信息</label>
               </div>
-              <div class="form-group col">
-                <label for="input-display-profile-theme">方案主题</label>
-                <select id="input-display-profile-theme">
-                  <option value="default">默认</option><option value="ocean">海洋蓝</option><option value="forest">森林绿</option>
-                  <option value="midnight">午夜深色</option><option value="graphite">灰黑</option><option value="high-contrast">高对比度</option><option value="monochrome">纯黑白</option>
-                </select>
-              </div>
-              <div class="form-group col profile-save-actions">
-                <label>&nbsp;</label>
-                <button id="btn-save-display-profile" class="btn btn-secondary" type="button">保存方案</button>
-                <button id="btn-delete-display-profile" class="btn btn-secondary" type="button" hidden>删除方案</button>
-              </div>
-            </div>
-            <div class="form-row">
-              <div class="form-group col profile-toggles">
-                <label class="switch-row" for="input-profile-show-weather"><input type="checkbox" id="input-profile-show-weather" checked>显示天气</label>
-                <label class="switch-row" for="input-profile-show-timeline"><input type="checkbox" id="input-profile-show-timeline" checked>显示课表</label>
-              </div>
-              <div class="form-group col profile-toggles">
-                <label class="switch-row" for="input-profile-show-bottom"><input type="checkbox" id="input-profile-show-bottom" checked>显示底部信息</label>
-                <label class="switch-row" for="input-profile-show-seconds"><input type="checkbox" id="input-profile-show-seconds" checked>显示时钟秒数</label>
-              </div>
-              <div class="form-group col profile-save-actions">
-                <button id="btn-apply-display-profile" class="btn btn-primary" type="button">应用到主界面</button>
-              </div>
-            </div>
-            <div class="form-group">
-              <label for="input-profile-bottom-text">方案底部信息模板</label>
-              <textarea id="input-profile-bottom-text" placeholder="例如：考试中 · 请保持安静"></textarea>
             </div>
           </div>
         </section>
@@ -1582,7 +1341,7 @@
             <div class="form-row">
               <div class="form-group col">
                 <label for="input-bottom-font-size">底部信息字号</label>
-                <input type="range" id="input-bottom-font-size" min="8" max="30" step="1" value="10">
+                <input type="number" id="input-bottom-font-size" min="8" max="30" step="1" value="10">
                 <div class="range-value" id="bottom-font-size-label">10 px</div>
                 <div class="switch-hint">仅影响底部信息的显示</div>
               </div>
@@ -1604,8 +1363,10 @@
         <section class="settings-section">
           <h3 class="settings-section-title">模板文本与占位符</h3>
           <div class="settings-section-body">
-            <details class="placeholder-details">
-              <summary>可用占位符</summary>
+          <div class="form-group">
+            <label for="input-profile-bottom-text">自定义文本</label>
+            <textarea id="input-profile-bottom-text" autocomplete="off" spellcheck="false" placeholder="例如：距{targetName}还有{daysTo}天"></textarea>
+          </div>
           <div class="placeholder-groups">
             <div class="placeholder-group">
               <h4>时间</h4>
@@ -1643,7 +1404,14 @@
             </div>
           </div>
               <p class="placeholder-example">示例：<code>距{targetName}还有{daysTo}天</code></p>
-          </details>
+          </div>
+        </section>
+
+        <section class="settings-section" id="block-order-section">
+          <h3 class="settings-section-title">区块顺序</h3>
+          <div class="settings-section-body">
+            <div id="block-order-list" class="block-order-list"></div>
+            <div class="switch-hint">使用箭头调整主界面各区块的排列顺序</div>
           </div>
         </section>
       </div>
@@ -1676,10 +1444,7 @@
       </div>
     </div>
     <div class="settings-footer">
-      <span class="save-state" id="save-state" hidden>有未保存的修改</span>
-      <button id="btn-cancel-settings" class="btn btn-secondary" type="button">取消</button>
-      <button id="btn-apply-settings" class="btn btn-secondary" type="button">应用</button>
-      <button id="btn-save-settings" class="btn btn-primary" type="button">保存并退出</button>
+      <button id="btn-close-settings" class="btn btn-primary" type="button">收起设置</button>
     </div>
   </div>
 
@@ -1690,6 +1455,7 @@
   <script src="js/course-override.js"></script>
   <script src="js/course-bulk.js"></script>
   <script src="js/time-range.js"></script>
+  <script src="js/touch-slider.js"></script>
   <script src="js/course-import.js"></script>
   <script src="js/vendor/xlsx.full.min.js"></script>
   <script src="js/course-export.js"></script>

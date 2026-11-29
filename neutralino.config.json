@@ -49,10 +49,9 @@
   "modes": {
     "window": {
       "title": "ClassBroom",
-      "icon": "www/app.ico",
-      "width": 1400,
-      "height": 92,
-      "minWidth": 800,
+      "icon": "www/tray.png",
+      "width": 1800,
+      "height": 70,
       "minHeight": 70,
       "resizable": false,
       "fullScreen": false,
