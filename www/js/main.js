@@ -94,6 +94,12 @@ const normalizeMainHeightPercent = (value) => {
     if (!Number.isFinite(percent)) return DEFAULT_MAIN_HEIGHT_PERCENT;
     return Math.max(4, Math.min(15, Math.round(percent)));
 };
+const DEFAULT_WINDOW_OPACITY = 100;
+const normalizeWindowOpacity = (value) => {
+    const opacity = Number(value);
+    if (!Number.isFinite(opacity)) return DEFAULT_WINDOW_OPACITY;
+    return Math.max(50, Math.min(100, Math.round(opacity / 5) * 5));
+};
 const getScreenCssSize = () => {
     const ratio = getWindowPixelRatio();
     const screen = window.screen || {};
@@ -118,7 +124,7 @@ const APP_CONFIG = {
     maxWindowWidth: 4096,
     topOffset: 20,
     documentRoot: '/www/',
-    excludeDrag: ["btn-refresh", "btn-close", "btn-settings"],
+    excludeDrag: ["btn-refresh", "btn-settings"],
     elevatedFlag: '--neu-elevated',
     releasesApi: 'https://api.github.com/repos/JunLoye/ClassBroom/releases?per_page=10',
     releasesPage: 'https://github.com/JunLoye/ClassBroom/releases/latest',
@@ -2164,6 +2170,9 @@ const UI = {
         inputMainHeightPercent: document.getElementById('input-main-height-percent'),
         mainHeightPercentLabel: document.getElementById('main-height-percent-label'),
         inputSnapToTop: document.getElementById('input-snap-to-top'),
+        inputAlwaysOnTop: document.getElementById('input-always-on-top'),
+        inputWindowOpacity: document.getElementById('input-window-opacity'),
+        windowOpacityLabel: document.getElementById('window-opacity-label'),
         inputMainWindowWidth: document.getElementById('input-main-window-width'),
         mainWindowWidthLabel: document.getElementById('main-window-width-label'),
         courseFontSizeLabel: document.getElementById('course-font-size-label'),
@@ -2207,6 +2216,7 @@ const UI = {
     },
 
     timeTimer: null,
+    settingsOpening: false,
     locationResults: [],
     bulkMode: false,
     bulkSelected: new Set(),
@@ -2232,7 +2242,7 @@ const UI = {
         this.renderDragLockState();
 
         this.el.btnRefresh.addEventListener('click', () => this.handleRefresh());
-        this.el.btnClose.addEventListener('click', () => this.hideMainWindow('close-button'));
+        this.el.btnClose?.addEventListener('click', () => this.hideMainWindow('close-button'));
         this.el.btnSettings.addEventListener('click', () => this.openSettingsPanel());
         this.el.btnCloseSettings?.addEventListener('click', () => this.closeSettings());
         this.el.btnCourseMore?.addEventListener('click', () => this.toggleCourseMore());
@@ -2383,6 +2393,18 @@ const UI = {
                 this.el.inputMainWindowWidth.addEventListener('input', () => this.syncMainWindowWidthLabel());
                 this.el.inputMainWindowWidth.addEventListener('change', () => this.markSettingsDirty());
             }
+        }
+        this.el.inputAlwaysOnTop?.addEventListener('change', () => {
+            this.markSettingsDirty();
+            const keepSettingsOnTop = this.el.viewMain.classList.contains('settings-open');
+            void this.applyAlwaysOnTop(keepSettingsOnTop ? true : this.el.inputAlwaysOnTop.checked);
+        });
+        if (this.el.inputWindowOpacity) {
+            this.el.inputWindowOpacity.addEventListener('input', () => {
+                this.syncWindowOpacityLabel();
+                this.applyWindowOpacity(this.el.inputWindowOpacity.value);
+                this.markSettingsDirty();
+            });
         }
         window.addEventListener('resize', () => this.syncScaledViewBounds());
         this.observeViewportSize();
@@ -2698,6 +2720,7 @@ const UI = {
     },
 
     syncUiScaleLabel() {
+        if (!this.el.inputUiScale || !this.el.uiScaleLabel) return;
         const scale = DisplaySettings.normalizeUiScale(this.el.inputUiScale.value);
         this.el.uiScaleLabel.textContent = `${scale}%`;
     },
@@ -2719,6 +2742,24 @@ const UI = {
         const scale = DisplaySettings.normalizeUiScale(value) / 100;
         document.documentElement.style.setProperty('--ui-scale', String(scale));
         this.syncScaledViewBounds(scale);
+    },
+
+    applyWindowOpacity(value = AppData.windowOpacity) {
+        const opacity = normalizeWindowOpacity(value) / 100;
+        document.documentElement.style.setProperty('--window-opacity', String(opacity));
+    },
+
+    syncWindowOpacityLabel() {
+        if (!this.el.inputWindowOpacity || !this.el.windowOpacityLabel) return;
+        this.el.windowOpacityLabel.textContent = `${normalizeWindowOpacity(this.el.inputWindowOpacity.value)}%`;
+    },
+
+    async applyAlwaysOnTop(enabled = AppData.alwaysOnTop) {
+        try {
+            await Neutralino.window.setAlwaysOnTop(enabled === true);
+        } catch (error) {
+            void Logger.warn('窗口置顶设置失败', { module: 'window', action: 'always-on-top' }, error);
+        }
     },
 
     syncScaledViewBounds(scale = Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1) {
@@ -3439,10 +3480,7 @@ const UI = {
         this.timelineFit = { mode: '', density: 0 };
         try {
             if (settingsOpen) {
-                const screen = getScreenCssSize();
-                const height = Math.min(Math.max(420, Math.round(screen.availHeight - 48)), Math.round(screen.availHeight * 0.92));
-                const width = Math.min(APP_CONFIG.maxWindowWidth || 1920, Math.max(APP_CONFIG.windowSize.width, Math.round(screen.availWidth * 0.86)));
-                await this.positionWindow({ width, height }, APP_CONFIG.topOffset);
+                await this.positionWindow(this.computeSettingsWindowSize(), APP_CONFIG.topOffset);
             } else {
                 await this.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
             }
@@ -3450,6 +3488,7 @@ const UI = {
             await Neutralino.window.show();
             this.windowVisible = true;
             TrayHost.scheduleUpdate(true);
+            await this.applyAlwaysOnTop(settingsOpen ? true : AppData.alwaysOnTop);
             await Neutralino.window.focus();
             this.scheduleFitWindow(200);
         } catch (error) {
@@ -3619,6 +3658,8 @@ const UI = {
             );
         }
         if (config.uiScale !== undefined) config.uiScale = DisplaySettings.normalizeUiScale(config.uiScale);
+        if (config.windowOpacity !== undefined) config.windowOpacity = normalizeWindowOpacity(config.windowOpacity);
+        if (config.alwaysOnTop !== undefined) config.alwaysOnTop = config.alwaysOnTop === true;
         if (config.courseFont !== undefined && config.courseFont !== null && typeof config.courseFont !== 'string') {
             throw new Error('课程字体必须是字符串');
         }
@@ -3886,23 +3927,11 @@ const UI = {
         const currentVersion = String(window.NL_APPVERSION || '').trim();
         const fileVersion = String(imported?.version || '').trim();
         const versionMatch = Boolean(fileVersion) && fileVersion === currentVersion;
+        const settingsOpen = this.el.viewMain.classList.contains('settings-open');
+        const activeTab = settingsOpen ? (document.querySelector('.tab-btn.active')?.dataset.target || null) : null;
 
         let proceed = false;
         try {
-            if (!versionMatch) {
-                await Dialog.alert(
-                    [
-                        '该配置文件由其他版本的 ClassBroom 导出。',
-                        '',
-                        `文件版本：${fileVersion ? `v${fileVersion}` : '无版本信息'}`,
-                        `当前版本：v${currentVersion || '未知'}`,
-                        '',
-                        '导入后部分设置可能无法正确读取或丢失，建议导入后逐项核对。'
-                    ].join('\n'),
-                    '版本不一致',
-                    'warning'
-                );
-            }
             proceed = await this.confirmImportPreview(imported, source);
         } catch (error) {
             void Logger.warn('导入预览失败', { module: 'config', action: 'import-preview' }, error);
@@ -3945,24 +3974,13 @@ const UI = {
 
         EditData = imported;
         try {
-            const autoStartError = await this.persistSettings({ trigger: 'import', source, versionMatch });
+            const autoStartError = await this.persistSettings({ trigger: 'import', source, versionMatch, close: !settingsOpen });
             void Logger.info('导入配置已保存', { module: 'config', action: 'import-save', context: { source, versionMatch } });
-            await this.showDialogWithRoom(() => {
-                if (autoStartError) {
-                    return Dialog.alert(
-                        `配置已导入并保存，但开机自启设置失败。\n${autoStartError.message || autoStartError}`,
-                        '开机自启设置失败',
-                        'warning'
-                    );
-                }
-                return Dialog.alert(
-                    versionMatch
-                        ? '配置已导入并保存，界面已按新设置刷新。'
-                        : '配置已导入并保存。由于版本不一致，请检查课表与天气设置是否正确。',
-                    versionMatch ? '导入成功' : '导入成功 · 版本不一致',
-                    versionMatch ? 'info' : 'warning'
-                );
-            });
+            if (settingsOpen) await this.openSettings(AppData, { tab: activeTab });
+            const message = autoStartError
+                ? `配置已导入，但开机自启设置失败：${autoStartError.message || autoStartError}`
+                : (versionMatch ? '配置已导入并保存' : '配置已导入，版本不一致，请核对设置');
+            this.showToast(message, autoStartError || !versionMatch ? 'warning' : 'info');
         } catch (error) {
             void Logger.error('导入配置保存失败', { module: 'config', action: 'import-save' }, error);
             throw error;
@@ -4018,6 +4036,10 @@ const UI = {
                 throw new Error('请拖入 JSON 格式的配置文件');
             }
             const imported = JSON.parse(await file.text());
+            this.validateConfig(imported);
+            if (!this.el.viewMain.classList.contains('settings-open')) {
+                await this.openSettingsPanel('main');
+            }
             const applied = await this.applyImportedConfig(imported, fileName);
             if (!applied) return;
             void Logger.info('配置拖入成功', {
@@ -4221,6 +4243,8 @@ const UI = {
             showCourseTime: clone.showCourseTime !== false,
             showBottomText: clone.showBottomText !== false,
             showClockSeconds: clone.showClockSeconds !== false,
+            alwaysOnTop: clone.alwaysOnTop === true,
+            windowOpacity: normalizeWindowOpacity(clone.windowOpacity),
             countdownName: clone.countdownName || '',
             countdownDate: clone.countdownDate || '',
             weatherRefreshMinutes: Number(clone.weatherRefreshMinutes) || 10,
@@ -4246,7 +4270,7 @@ const UI = {
             'courseFontSize', 'customBottomText', 'bottomFontSize', 'bottomColor', 'countdownName', 'countdownDate',
             'weatherRefreshMinutes', 'autoStart', 'subjects', 'courses', 'weather',
             'bottomAlign', 'bottomOffset', 'showWeather', 'showTimeline', 'showClock', 'showCourseTime', 'showBottomText',
-            'showClockSeconds',
+            'showClockSeconds', 'alwaysOnTop', 'windowOpacity',
             'lastUpdateCheckAt', 'latestKnownVersion',
             'onboardingCompleted', 'onboardingCompletedAt']);
         Object.keys(clone).forEach((key) => {
@@ -4392,10 +4416,16 @@ const UI = {
             this.syncMainWindowWidthLabel();
         }
         if (this.el.inputSnapToTop) this.el.inputSnapToTop.checked = EditData.snapToTop === true;
+        if (this.el.inputAlwaysOnTop) this.el.inputAlwaysOnTop.checked = EditData.alwaysOnTop === true;
+        if (this.el.inputWindowOpacity) {
+            this.el.inputWindowOpacity.value = String(normalizeWindowOpacity(EditData.windowOpacity));
+            this.syncWindowOpacityLabel();
+        }
         this.renderDragLockState();
         this.syncFontSizeScaleLabel();
         this.syncUiScaleLabel();
         this.applyUiScale(this.el.inputUiScale.value);
+        this.applyWindowOpacity(EditData.windowOpacity);
         this.syncRangeLabels();
         this.updateFontPreview();
         CustomSelect.setValue('select-font-family', this.el.inputFontFamily.value);
@@ -4425,15 +4455,51 @@ const UI = {
     },
 
     async openSettingsPanel(tab = null) {
-        const opened = await this.openSettings(null, { tab });
-        if (!opened) return;
-        try {
-            await this.expandForSettings();
-        } catch (error) {
-            void Logger.warn('设置窗口尺寸调整失败', { module: 'window', action: 'expand-settings' }, error);
+        if (this.settingsOpening) return;
+        if (this.el.viewMain.classList.contains('settings-open')) {
+            if (tab) this.switchTab(tab);
+            return;
         }
-        this.mountSettingsPanel();
-        this.markSettingsOpened();
+        this.settingsOpening = true;
+        try {
+            const opened = await this.openSettings(null, { tab });
+            if (!opened) return;
+            try {
+                await this.expandForSettings();
+            } catch (error) {
+                void Logger.warn('设置窗口尺寸调整失败', { module: 'window', action: 'expand-settings' }, error);
+            }
+            this.mountSettingsPanel();
+            this.markSettingsOpened();
+            await this.applyAlwaysOnTop(true);
+            await this.ensureSettingsVisible();
+        } catch (error) {
+            void Logger.error('设置打开失败', { module: 'window', action: 'open-settings' }, error);
+            await Dialog.alert(`设置界面打开失败：${error.message || error}`, '设置无法打开', 'danger');
+        } finally {
+            this.settingsOpening = false;
+        }
+    },
+
+    async ensureSettingsVisible() {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+        const panel = this.el.settingsPanel;
+        const rect = panel?.getBoundingClientRect();
+        if (rect && rect.height >= 80) return;
+        try {
+            await this.positionWindow(this.computeSettingsWindowSize(), APP_CONFIG.topOffset);
+        } catch (error) {
+            void Logger.warn('设置面板尺寸兜底失败', { module: 'window', action: 'ensure-settings' }, error);
+        }
+        await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    },
+
+    computeSettingsWindowSize() {
+        const screen = getScreenCssSize();
+        return {
+            width: Math.min(APP_CONFIG.maxWindowWidth || 1920, Math.max(APP_CONFIG.windowSize.width, Math.round(screen.availWidth * 0.86))),
+            height: Math.min(Math.max(420, Math.round(screen.availHeight - 48)), Math.round(screen.availHeight * 0.92))
+        };
     },
 
     mountSettingsPanel() {
@@ -4461,10 +4527,7 @@ const UI = {
 
     async expandForSettings() {
         await this.beforeExpandForSettings();
-        const screen = getScreenCssSize();
-        const height = Math.min(Math.max(420, Math.round(screen.availHeight - 48)), Math.round(screen.availHeight * 0.92));
-        const width = Math.min(APP_CONFIG.maxWindowWidth || 1920, Math.max(APP_CONFIG.windowSize.width, Math.round(screen.availWidth * 0.86)));
-        await this.animateWindowSize({ width, height }, APP_CONFIG.topOffset, { animate: true });
+        await this.animateWindowSize(this.computeSettingsWindowSize(), APP_CONFIG.topOffset, { animate: true });
     },
 
     async beforeExpandForSettings() {
@@ -4740,10 +4803,19 @@ const UI = {
         }
         this.unmountSettingsPanel();
         this.applyUiScale(AppData.uiScale);
+        await this.applyAlwaysOnTop(AppData.alwaysOnTop);
         this.appliedMainWidth = null;
         this.timelineFit = { mode: '', density: 0 };
         await this.animateWindowSize({ width: APP_CONFIG.windowSize.width, height: APP_CONFIG.windowSize.height }, APP_CONFIG.topOffset);
         if (!silent) this.scheduleFitWindow(200);
+        this.refreshMainView();
+    },
+
+    refreshMainView() {
+        if (WINDOW_MODE !== 'main') return;
+        App.refreshCourses();
+        this.renderCustomBottomInfo();
+        void App.refreshWeather();
     },
 
     undoSettings() {
@@ -4776,12 +4848,13 @@ const UI = {
             'inputCourseFont', 'inputCourseFontSize', 'inputFontFamily', 'inputFontSizeScale',
             'inputUiScale', 'inputMainWindowWidth',
             'inputMainHeightPercent',
-            'inputBottomOffset'
+            'inputBottomOffset', 'inputWindowOpacity'
         ];
         const values = fields.map((key) => this.el[key]?.value ?? '');
         values.push(this.el.inputWeatherProvider?.value || 'qweather');
         values.push(this.el.inputAutoStart?.checked === true);
         values.push(this.el.inputSnapToTop?.checked === true);
+        values.push(this.el.inputAlwaysOnTop?.checked === true);
         values.push(this.getBottomAlign());
         values.push(
             this.el.inputProfileShowWeather?.checked === true,
@@ -4824,11 +4897,13 @@ const UI = {
     },
 
     async persistSettings(context = {}) {
-        let autoStartError = null;        try {
-            this.cacheWeatherProviderFields(this.el.inputWeatherProvider.value || 'qweather');
-            EditData.weather.provider = this.el.inputWeatherProvider.value || 'qweather';
-        } catch (error) {
-            void Logger.warn('保存前补存天气字段失败', { module: 'config', action: 'cache-before-save' }, error);
+        let autoStartError = null;        if (context.trigger !== 'import') {
+            try {
+                this.cacheWeatherProviderFields(this.el.inputWeatherProvider.value || 'qweather');
+                EditData.weather.provider = this.el.inputWeatherProvider.value || 'qweather';
+            } catch (error) {
+                void Logger.warn('保存前补存天气字段失败', { module: 'config', action: 'cache-before-save' }, error);
+            }
         }
         try {
             await Startup.setEnabled(EditData.autoStart);
@@ -4856,6 +4931,9 @@ const UI = {
             this.renderDragLockState();
             await this.setWindowDragRegion('main');
             TrayHost.scheduleUpdate();
+            this.applyWindowOpacity(AppData.windowOpacity);
+            const settingsOpenNow = this.el.viewMain.classList.contains('settings-open');
+            await this.applyAlwaysOnTop(settingsOpenNow ? true : AppData.alwaysOnTop);
         }, {
             module: 'config',
             action: 'save',
@@ -4871,11 +4949,6 @@ const UI = {
         if (EditData.weather?.jwtConfig) EditData.weather.jwtConfig.privateKey = '';
         if (context.close !== false) {
             await this.closeSettings();
-            if (WINDOW_MODE === 'main') {
-                App.refreshCourses();
-                this.renderCustomBottomInfo();
-                this.scheduleFitWindow(180);
-            }
         } else {
             this.applyUiScale(AppData.uiScale);
             this.settingsSnapshot = this.getSettingsSnapshot();
@@ -4928,6 +5001,8 @@ const UI = {
             );
         }
         EditData.snapToTop = this.el.inputSnapToTop?.checked === true;
+        EditData.alwaysOnTop = this.el.inputAlwaysOnTop?.checked === true;
+        EditData.windowOpacity = normalizeWindowOpacity(this.el.inputWindowOpacity?.value);
         this.renderDragLockState();
         EditData.bottomColor = this.el.inputBottomColor.value || '#64748b';
         EditData.bottomAlign = this.getBottomAlign();
@@ -5473,6 +5548,30 @@ const UI = {
         setTimeout(() => toast.remove(), 5000);
     },
 
+    showToast(message, type = 'info') {
+        if (!message) return;
+        const host = this.getToastHost();
+        const toast = document.createElement('div');
+        toast.className = `app-toast app-toast-${type}`;
+        toast.textContent = message;
+        host.appendChild(toast);
+        requestAnimationFrame(() => toast.classList.add('show'));
+        setTimeout(() => {
+            toast.classList.remove('show');
+            setTimeout(() => toast.remove(), 200);
+        }, 3200);
+    },
+
+    getToastHost() {
+        let host = document.getElementById('app-toast-host');
+        if (!host) {
+            host = document.createElement('div');
+            host.id = 'app-toast-host';
+            document.body.appendChild(host);
+        }
+        return host;
+    },
+
     createTimelineOriginalHint(course, current = null) {
         if (!course) return null;
         if (current) {
@@ -5985,6 +6084,8 @@ const App = {
             APP_CONFIG.windowSize.height = computeMainWindowHeight();
             UI.applyFontStyles();
             UI.applyActiveDisplayProfile(true);
+            UI.applyWindowOpacity(AppData.windowOpacity);
+            await UI.applyAlwaysOnTop(AppData.alwaysOnTop);
             UI.renderDragLockState();
             await UI.setWindowDragRegion(WINDOW_MODE === 'main' ? 'main' : 'settings');
             const settingsOpen = UI.el.viewMain?.classList.contains('settings-open');
@@ -6025,6 +6126,8 @@ const App = {
             APP_CONFIG.windowSize.width = UI.computeMainWindowWidth();
             APP_CONFIG.windowSize.height = computeMainWindowHeight();
             await UI.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
+            UI.applyWindowOpacity(AppData.windowOpacity);
+            await UI.applyAlwaysOnTop(AppData.alwaysOnTop);
             UI.activeDisplayProfileKey = null;
             UI.applyFontStyles();
             UI.applyActiveDisplayProfile(true);

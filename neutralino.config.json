@@ -41,6 +41,7 @@
     "window.getSize",
     "window.hide",
     "window.move",
+    "window.setAlwaysOnTop",
     "window.setDraggableRegion",
     "window.setSize",
     "window.show",

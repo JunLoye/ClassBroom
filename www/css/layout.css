@@ -15,6 +15,11 @@
   overflow: hidden;
   z-index: 10;
   min-height: 0;
+  opacity: var(--window-opacity, 1);
+  transition: opacity 160ms ease;
+}
+#view-main.settings-open {
+  opacity: 1;
 }
 #view-main > .widget-content {
   flex: 1 1 auto;
@@ -28,14 +33,30 @@
   display: flex;
   border-bottom: 1px solid var(--border-light);
 }
-.main-brand { display: none; }
-#view-main.settings-open .widget-content > .widget-block { display: none !important; }
+.main-brand {
+  display: none;
+}
+#view-main.settings-open .widget-content > .widget-block {
+  display: none !important;
+}
 #view-main.settings-open .main-brand {
-  display: flex; align-items: center; gap: 7px; height: 100%; padding: 0 4px;
-  font-size: calc(18px * var(--fs-scale)); font-weight: 800; letter-spacing: 0.02em; color: var(--text-main);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0 4px;
+  font-size: calc(18px * var(--fs-scale));
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--text-main);
 }
 #view-main.settings-open .main-brand::before {
-  content: ''; width: 8px; height: 8px; border-radius: 2px; background: var(--accent-cyan); flex-shrink: 0;
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--accent-cyan);
+  flex-shrink: 0;
 }
 
 .settings-inline {
@@ -152,49 +173,53 @@
 
 /* ---------- 动效 ---------- */
 @keyframes cb-section-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 .settings-section {
   animation: cb-section-fade 200ms ease both;
 }
 @keyframes cb-weather-float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2px); }
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
 }
 .weather-icon svg {
   animation: cb-weather-float 4.5s ease-in-out infinite;
 }
 @keyframes cb-brand-pulse {
-  0%, 100% { opacity: 0.65; transform: scale(1); }
-  50% { opacity: 1; transform: scale(1.18); }
+  0%, 100% {
+    opacity: 0.65;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
 }
 #view-main.settings-open .main-brand::before {
   animation: cb-brand-pulse 2.4s ease-in-out infinite;
 }
 .icon-btn {
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
-}
-.icon-btn:hover {
-  transform: translateY(-1px);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .icon-btn svg {
-  transition: transform 140ms ease;
-}
-.icon-btn:hover svg {
-  transform: scale(1.08);
+  transition: none;
 }
 .btn {
-  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 120ms ease;
-}
-.btn:active {
-  transform: scale(0.97);
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
 }
 .block-order-row {
-  transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 .block-order-row:hover {
-  transform: translateX(2px);
   border-color: color-mix(in srgb, var(--accent-cyan) 40%, var(--border-light));
 }
 @media (prefers-reduced-motion: reduce) {
@@ -203,10 +228,43 @@
   #view-main.settings-open .main-brand::before {
     animation: none;
   }
-  .icon-btn:hover,
-  .icon-btn:hover svg,
-  .btn:active,
-  .block-order-row:hover {
-    transform: none;
+}
+
+#app-toast-host {
+  position: fixed;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.app-toast {
+  padding: 4px 12px;
+  border: 1px solid var(--border-light);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--text-sub);
+  font-size: calc(11px * var(--fs-scale));
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14);
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+.app-toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+.app-toast-warning {
+  color: var(--accent-orange);
+  border-color: color-mix(in srgb, var(--accent-orange) 40%, var(--border-light));
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-toast {
+    transition: none;
   }
 }
