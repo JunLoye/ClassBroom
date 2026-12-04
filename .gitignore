@@ -39,3 +39,4 @@ Thumbs.db
 *.iss
 
 tests/
+tmp/

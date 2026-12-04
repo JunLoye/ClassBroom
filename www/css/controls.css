@@ -59,11 +59,12 @@
   color: var(--text-muted);
 }
 .icon-btn svg {
-  width: 16px;
-  height: 16px;
-  max-width: 100%;
-  max-height: 100%;
+  width: 65%;
+  height: 65%;
+  max-width: 80%;
+  max-height: 80%;
   flex-shrink: 0;
+  stroke-width: 2.2;
 }
 .icon-btn:hover {
   background: var(--bg-app);
@@ -87,10 +88,6 @@
   .window-controls {
     gap: 2px;
   }
-  .icon-btn svg {
-    width: 12px;
-    height: 12px;
-  }
 }
 
 @media (max-height: 80px) {
@@ -98,19 +95,11 @@
     padding: 0;
     gap: 3px;
   }
-  .icon-btn svg {
-    width: 13px;
-    height: 13px;
-  }
 }
 
 @media (max-height: 66px) {
   .window-controls {
     gap: 3px;
     padding: 1px 0;
-  }
-  .icon-btn svg {
-    width: 13px;
-    height: 13px;
   }
 }

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="image/icon.ico" width="96" height="96" alt="ClassBroom" />
+<img src="image/icon.ico" width="96" height="96" alt="ClassBroom">
 
 # ClassBroom
 
@@ -21,8 +21,7 @@ ClassBroom 是贴在桌面顶端的一条 92px 横条：左边今天课程，右
 
 <div align="center">
 
-![](image/README/1793427994729.png)
-
+![alt text](image\README\main.png)
 </div>
 
 ## 功能

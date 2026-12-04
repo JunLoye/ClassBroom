@@ -66,9 +66,9 @@
 
 卸载程序默认只移除安装目录与快捷方式，用户数据目录中的 `config.json` 可能保留。需要彻底清理时，删除数据目录下以 `com.junloye.classbroom` 命名的文件夹。
 
-## 打包时提示「Installer manifest is not requireAdministrator」
+## 安装器需要管理员权限吗？
 
-这是打包脚本对压缩后安装包的正则检查误报。`setup.iss` 已设置 `PrivilegesRequired=admin`，可忽略。
+需要。自制 C++ 安装器带有 `requireAdministrator` 清单，启动时会显示 Windows UAC 确认；默认安装位置为 `%ProgramFiles%\ClassBroom`，也可以在安装界面选择其他位置。
 
 ## 为什么导出的配置里有私钥和 API Key？
 

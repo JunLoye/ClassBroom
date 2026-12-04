@@ -54,10 +54,12 @@
   --block-clock: auto;
   --block-date: auto;
   --block-weather: 150px;
+  --block-network: 26px;
+  --block-volume: 26px;
   --block-bottom: 0px;
   --block-controls: 84px;
   --control-button-size: 65px;
-  --block-count: 6;
+  --block-count: 8;
   --window-chrome: calc(
     var(--block-gap) * (var(--block-count) - 1) + var(--block-padding-inline) * 2
   );
@@ -160,7 +162,11 @@
 }
 
 :root[data-theme="monochrome"] .time-node.now {
-  background: rgba(0, 0, 0, 0.08);
+  background: linear-gradient(to right,
+    rgba(0, 0, 0, 0.16) 0,
+    rgba(0, 0, 0, 0.16) var(--course-progress, 0%),
+    rgba(0, 0, 0, 0.05) var(--course-progress, 0%),
+    rgba(0, 0, 0, 0.05) 100%);
 }
 :root[data-theme="monochrome"] .time-node.now .dot {
   box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.2);

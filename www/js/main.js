@@ -79,8 +79,26 @@ window.addEventListener('keydown', (e) => {
 
 const DEFAULT_MAIN_WINDOW_WIDTH = 560;
 const VIEW_INSET = 4;
-const DEFAULT_BLOCK_ORDER = ['timeline', 'clock', 'date', 'weather', 'bottom', 'controls'];
-const BLOCK_ORDER_LABELS = { timeline: '课表', clock: '时钟', date: '日期', weather: '天气', bottom: '底部信息', controls: '控制按钮' };
+const DEFAULT_BLOCK_ORDER = [
+    'timeline',
+    'clock',
+    'date',
+    'weather',
+    'network',
+    'volume',
+    'bottom',
+    'controls'
+];
+const BLOCK_ORDER_LABELS = {
+    timeline: '课表', 
+    clock: '时钟',
+    date: '日期',
+    weather: '天气',
+    network: '网络',
+    volume: '音量',
+    bottom: '底部信息',
+    controls: '控制按钮'
+};
 
 const getWindowPixelRatio = () => {
     const ratio = Number(window.devicePixelRatio);
@@ -650,6 +668,11 @@ const TrayHost = {
 
     async resolveIcon() {
         try {
+            return await UI.getTrayIconPath('tray.png');
+        } catch (error) {
+            void Logger.warn('tray.png 不可用，回退 tray.ico', { module: 'tray', action: 'resolve-icon' }, error);
+        }
+        try {
             return await UI.getTrayIconPath('tray.ico');
         } catch (error) {
             void Logger.warn('tray.ico 不可用，回退 app.ico', { module: 'tray', action: 'resolve-icon' }, error);
@@ -712,10 +735,11 @@ const TrayHost = {
                     visible: targetVisible
                 });
                 if (!targetForce && signature === this.lastSignature) continue;
-                this.lastSignature = signature;
                 try {
                     await Neutralino.os.setTray(image);
+                    this.lastSignature = signature;
                 } catch (error) {
+                    this.lastSignature = null;
                     void Logger.warn('设置托盘菜单失败', { module: 'tray', action: 'set' }, error);
                 }
             }
@@ -1296,6 +1320,215 @@ const ToggleSwitch = {
     }
 };
 
+const SYSTEM_POLL_INTERVAL_MS = 30 * 1000;
+
+const SYSTEM_ICONS = {
+    wifi: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/></svg>',
+    wifiMedium: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/></svg>',
+    wifiWeak: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/></svg>',
+    ethernet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="9" rx="2"/><path d="M7 16v4M17 16v4M7 11h10"/></svg>',
+    offline: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 2 20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.55a10.94 10.94 0 0 1 3.5-2.4"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M12 20h.01"/></svg>',
+    volume: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
+    volumeLow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>',
+    mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/></svg>'
+};
+
+const SystemMonitor = {
+    timer: null,
+    inFlight: null,
+
+    networkScript: String.raw`$ErrorActionPreference = 'SilentlyContinue'
+$result = @{ connected = $false; name = ''; ssid = ''; type = ''; signal = 0; ipv4 = '' }
+$wlan = netsh wlan show interfaces 2>$null
+$ssidLine = $wlan | Select-String -Pattern '^\s*SSID\s*:\s*(.+)$' | Select-Object -First 1
+$signalLine = $wlan | Select-String -Pattern '(\d{1,3})%\s*$' | Select-Object -First 1
+if ($ssidLine) {
+    $result.connected = $true
+    $result.type = 'Wireless80211'
+    $result.ssid = $ssidLine.Matches[0].Groups[1].Value.Trim()
+    $result.name = 'WLAN'
+    if ($signalLine) { $result.signal = [int]$signalLine.Matches[0].Groups[1].Value }
+    $wifi = Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.PhysicalMediaType -match '802.11' } | Select-Object -First 1
+    if ($wifi) {
+        $result.name = [string]$wifi.Name
+        $address = Get-NetIPAddress -InterfaceIndex $wifi.InterfaceIndex -AddressFamily IPv4 | Select-Object -First 1
+        if ($address) { $result.ipv4 = [string]$address.IPAddress }
+    }
+} else {
+    $ethernet = Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.PhysicalMediaType -notmatch '802.11' } | Select-Object -First 1
+    if ($ethernet) {
+        $result.connected = $true
+        $result.type = 'Ethernet'
+        $result.name = [string]$ethernet.Name
+        $address = Get-NetIPAddress -InterfaceIndex $ethernet.InterfaceIndex -AddressFamily IPv4 | Select-Object -First 1
+        if ($address) { $result.ipv4 = [string]$address.IPAddress }
+    }
+}
+$result | ConvertTo-Json -Compress`,
+
+    volumeInterop: String.raw`$interop = @'
+using System;
+using System.Runtime.InteropServices;
+
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+class MMDeviceEnumeratorComObject { }
+
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator {
+    int NotImpl1();
+    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+}
+
+[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice {
+    int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+}
+
+[ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {
+    int NotImpl1();
+    int NotImpl2();
+    int GetChannelCount(out int count);
+    int SetMasterVolumeLevel(float levelDb, Guid context);
+    int SetMasterVolumeLevelScalar(float level, Guid context);
+    int GetMasterVolumeLevel(out float levelDb);
+    int GetMasterVolumeLevelScalar(out float level);
+    int SetChannelVolumeLevel(uint channel, float levelDb, Guid context);
+    int SetChannelVolumeLevelScalar(uint channel, float level, Guid context);
+    int GetChannelVolumeLevel(uint channel, out float levelDb);
+    int GetChannelVolumeLevelScalar(uint channel, out float level);
+    int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, Guid context);
+    int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+}
+
+public static class SystemVolume {
+    static IAudioEndpointVolume GetEndpoint() {
+        var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+        IMMDevice device;
+        enumerator.GetDefaultAudioEndpoint(0, 1, out device);
+        var iid = typeof(IAudioEndpointVolume).GUID;
+        object iface;
+        device.Activate(ref iid, 23, IntPtr.Zero, out iface);
+        return (IAudioEndpointVolume)iface;
+    }
+
+    public static int GetLevel() {
+        float level;
+        GetEndpoint().GetMasterVolumeLevelScalar(out level);
+        return (int)Math.Round(level * 100);
+    }
+
+    public static bool IsMuted() {
+        bool muted;
+        GetEndpoint().GetMute(out muted);
+        return muted;
+    }
+
+    public static void ToggleMute() {
+        var endpoint = GetEndpoint();
+        bool muted;
+        endpoint.GetMute(out muted);
+        endpoint.SetMute(!muted, Guid.Empty);
+    }
+}
+'@
+Add-Type -TypeDefinition $interop -ErrorAction Stop`,
+
+    buildVolumeScript(toggle = false) {
+        return [
+            this.volumeInterop,
+            toggle ? '[SystemVolume]::ToggleMute()' : '',
+            '$level = [SystemVolume]::GetLevel()',
+            '$muted = [SystemVolume]::IsMuted()',
+            '@{ level = $level; muted = $muted } | ConvertTo-Json -Compress'
+        ].filter((line) => line !== '').join('\n');
+    },
+
+    encodePowerShell(script) {
+        let binary = '';
+        for (let i = 0; i < script.length; i += 1) {
+            const code = script.charCodeAt(i);
+            binary += String.fromCharCode(code & 0xFF, code >> 8);
+        }
+        return btoa(binary);
+    },
+
+    async run(script) {
+        const command = `powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand ${this.encodePowerShell(script)}`;
+        const result = await Neutralino.os.execCommand(command);
+        if (result.exitCode !== 0) {
+            throw new Error(String(result.stdErr || '').trim() || `PowerShell exited with ${result.exitCode}`);
+        }
+        return String(result.stdOut || '').trim().replace(/^\uFEFF/, '');
+    },
+
+    async readNetwork() {
+        return JSON.parse(await this.run(this.networkScript));
+    },
+
+    async readVolume(toggle = false) {
+        return JSON.parse(await this.run(this.buildVolumeScript(toggle)));
+    },
+
+    async refresh() {
+        if (this.inFlight) return this.inFlight;
+        const enabled = (key) => typeof UI !== 'undefined' && UI.isSystemBlockEnabled(key);
+        this.inFlight = (async () => {
+            const tasks = [];
+            if (enabled('network')) {
+                tasks.push(this.readNetwork()
+                    .then((info) => { if (typeof UI !== 'undefined') UI.renderNetworkStatus(info); })
+                    .catch((error) => {
+                        void Logger.warn('网络状态获取失败', { module: 'system', action: 'network' }, error);
+                        if (typeof UI !== 'undefined') UI.renderNetworkStatus(null);
+                    }));
+            }
+            if (enabled('volume')) {
+                tasks.push(this.readVolume()
+                    .then((info) => { if (typeof UI !== 'undefined') UI.renderVolumeStatus(info); })
+                    .catch((error) => {
+                        void Logger.warn('音量获取失败', { module: 'system', action: 'volume' }, error);
+                        if (typeof UI !== 'undefined') UI.renderVolumeStatus(null);
+                    }));
+            }
+            if (tasks.length) await Promise.all(tasks);
+        })();
+        try {
+            return await this.inFlight;
+        } finally {
+            this.inFlight = null;
+        }
+    },
+
+    async toggleMute() {
+        try {
+            const info = await this.readVolume(true);
+            if (typeof UI !== 'undefined') UI.renderVolumeStatus(info);
+        } catch (error) {
+            void Logger.warn('切换静音失败', { module: 'system', action: 'volume-toggle' }, error);
+        }
+    },
+
+    start() {
+        if (this.timer) return;
+        void this.refresh();
+        this.timer = setInterval(() => void this.refresh(), SYSTEM_POLL_INTERVAL_MS);
+    },
+
+    stop() {
+        if (!this.timer) return;
+        clearInterval(this.timer);
+        this.timer = null;
+    },
+
+    sync() {
+        if (typeof WINDOW_MODE !== 'undefined' && WINDOW_MODE !== 'main') return;
+        const anyEnabled = typeof UI !== 'undefined' && ['network', 'volume'].some((key) => UI.isSystemBlockEnabled(key));
+        if (anyEnabled) this.start();
+        else this.stop();
+    }
+};
+
 const Updater = {
     parseVersion(value) {
         const text = String(value || '').trim().replace(/^v/i, '');
@@ -1408,11 +1641,12 @@ const Updater = {
     
     async check({ silent = false } = {}) {
         const current = this.normalizeVersion(window.NL_APPVERSION);
-        AppData.lastUpdateCheckAt = new Date().toISOString();
+        let failed = false;
         try {
             const latest = await this.fetchLatest();
             const delta = this.compareVersions(latest.version, current);
             AppData.latestKnownVersion = this.normalizeVersion(latest.version);
+            AppData.lastUpdateCheckAt = new Date().toISOString();
             const hasUpdate = delta > 0;
             if (hasUpdate && !silent) {
                 await this.ensureDialogVisible();
@@ -1420,19 +1654,17 @@ const Updater = {
             }
             return hasUpdate;
         } catch (error) {
+            failed = true;
             void Logger.warn('版本检查失败', { module: 'update', action: 'check' }, error);
-            if (!silent) {
-                await this.ensureDialogVisible();
-                await Dialog.alert(`无法获取最新版本信息。\n${error.message || error}`, '检查更新失败', 'warning');
-            }
-            return false;
+            if (!silent && typeof UI !== 'undefined') UI.setUpdateStatus('检查更新失败，请稍后重试', 'is-error');
+            return null;
         } finally {
             try {
                 await Store.saveToRegistry(AppData);
             } catch (error) {
                 void Logger.warn('保存检查时间失败', { module: 'update', action: 'persist' }, error);
             }
-            if (typeof UI !== 'undefined') UI.renderAboutUpdateState();
+            if (typeof UI !== 'undefined' && !failed) UI.renderAboutUpdateState();
         }
     },
 
@@ -2110,6 +2342,10 @@ const UI = {
         clockBlock: document.getElementById('clock-block'),
         dateBlock: document.getElementById('date-block'),
         weather: document.getElementById('weather'),
+        networkBlock: document.getElementById('network-block'),
+        networkIcon: document.getElementById('network-icon'),
+        volumeBlock: document.getElementById('volume-block'),
+        volumeIcon: document.getElementById('volume-icon'),
         settingsPanel: document.getElementById('settings-panel'),
         blockOrderList: document.getElementById('block-order-list'),
         btnSettings: document.getElementById('btn-settings'),
@@ -2149,6 +2385,8 @@ const UI = {
         customBottomText: document.getElementById('custom-bottom-info'),
         inputProfileShowWeather: document.getElementById('input-profile-show-weather'),
         inputProfileShowTimeline: document.getElementById('input-profile-show-timeline'),
+        inputProfileShowNetwork: document.getElementById('input-profile-show-network'),
+        inputProfileShowVolume: document.getElementById('input-profile-show-volume'),
         inputProfileShowClock: document.getElementById('input-profile-show-clock'),
         inputProfileShowDate: document.getElementById('input-profile-show-date'),
         inputProfileShowCourseTime: document.getElementById('input-profile-show-course-time'),
@@ -2242,6 +2480,12 @@ const UI = {
         this.renderDragLockState();
 
         this.el.btnRefresh.addEventListener('click', () => this.handleRefresh());
+        this.el.volumeBlock?.addEventListener('click', () => SystemMonitor.toggleMute());
+        this.el.volumeBlock?.addEventListener('keydown', (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            SystemMonitor.toggleMute();
+        });
         this.el.btnClose?.addEventListener('click', () => this.hideMainWindow('close-button'));
         this.el.btnSettings.addEventListener('click', () => this.openSettingsPanel());
         this.el.btnCloseSettings?.addEventListener('click', () => this.closeSettings());
@@ -2285,10 +2529,9 @@ const UI = {
             this.setUpdateStatus('正在检查更新…');
             try {
                 const hasUpdate = await Updater.check({ silent: false });
-                if (!hasUpdate) this.setUpdateStatus(`已是最新版本 v${Updater.normalizeVersion(window.NL_APPVERSION) || '--'}`, 'is-latest');
+                if (hasUpdate === false) this.setUpdateStatus(`已是最新版本 v${Updater.normalizeVersion(window.NL_APPVERSION) || '--'}`, 'is-latest');
             } finally {
                 button.disabled = false;
-                this.renderAboutUpdateState();
             }
         });
         this.el.btnOpenReleases?.addEventListener('click', () => Updater.openReleasePage());
@@ -2354,7 +2597,7 @@ const UI = {
             this.exportCoursesSpreadsheet();
         });
         this.el.btnAddSubject.addEventListener('click', () => this.addSubject());
-        ['inputProfileShowWeather', 'inputProfileShowTimeline', 'inputProfileShowClock', 'inputProfileShowDate', 'inputProfileShowSeconds', 'inputProfileShowCourseTime', 'inputProfileShowBottom'].forEach((key) => {
+        ['inputProfileShowWeather', 'inputProfileShowTimeline', 'inputProfileShowNetwork', 'inputProfileShowVolume', 'inputProfileShowClock', 'inputProfileShowDate', 'inputProfileShowSeconds', 'inputProfileShowCourseTime', 'inputProfileShowBottom'].forEach((key) => {
             this.el[key]?.addEventListener('change', () => {
                 this.collectDisplayToggles();
                 UI.applyDisplayOptions(EditData);
@@ -2680,6 +2923,7 @@ const UI = {
         const signature = JSON.stringify([
             config.theme, config.showWeather, config.showTimeline, config.showBottomText,
             config.showClockSeconds, config.showClock, config.showDate, config.showCourseTime, config.bottomAlign, config.bottomOffset,
+            config.showNetwork, config.showVolume,
             config.customBottomText, config.bottomFontSize, config.bottomColor
         ]);
         if (!force && this.activeDisplayProfileKey === signature) return false;
@@ -2843,6 +3087,8 @@ const UI = {
         const viewMain = this.el.viewMain;        if (viewMain) {
             viewMain.classList.toggle('hide-weather', config.showWeather === false);
             viewMain.classList.toggle('hide-timeline', config.showTimeline === false);
+            viewMain.classList.toggle('hide-network', config.showNetwork === false);
+            viewMain.classList.toggle('hide-volume', config.showVolume === false);
             viewMain.classList.toggle('hide-course-time', config.showCourseTime === false);
         }
         if (config.showWeather === false && this.weatherExtraWidth) this.applyWeatherExtraWidth(0);
@@ -2856,6 +3102,7 @@ const UI = {
         }
         if (config.showBottomText === false && this.bottomExtraWidth) this.applyBottomExtraWidth(0);
         this.applyBlockOrder(config.blockOrder);
+        SystemMonitor.sync();
         this.renderClock(undefined, config);
         const root = document.documentElement;
         const offset = Math.max(-20, Math.min(20, Number(config.bottomOffset) || 0));
@@ -2946,12 +3193,83 @@ const UI = {
         return this.getEffectiveDisplayConfig().showBottomText !== false;
     },
 
+    isSystemBlockEnabled(key) {
+        const config = this.getEffectiveDisplayConfig();
+        return key === 'network' ? config.showNetwork !== false : config.showVolume !== false;
+    },
+
+    renderNetworkStatus(info) {
+        const block = this.el.networkBlock;
+        const icon = this.el.networkIcon;
+        if (!block || !icon) return;
+        let title;
+        let state = '';
+        if (!info || info.connected !== true) {
+            icon.innerHTML = SYSTEM_ICONS.offline;
+            title = '未连接网络';
+            state = 'is-error';
+        } else {
+            const wireless = /wireless|wlan|wifi/i.test(String(info.type || '')) || Number(info.signal) > 0;
+            const signal = Math.max(0, Math.min(100, Number(info.signal) || 0));
+            const address = info.ipv4 ? ` · ${info.ipv4}` : '';
+            if (!wireless) {
+                icon.innerHTML = SYSTEM_ICONS.ethernet;
+                title = `已连接有线网络${address}`;
+            } else if (signal >= 70) {
+                icon.innerHTML = SYSTEM_ICONS.wifi;
+                title = `无线已连接 · 信号稳定 ${signal}%${address}`;
+            } else if (signal >= 40) {
+                icon.innerHTML = SYSTEM_ICONS.wifiMedium;
+                title = `无线已连接 · 信号一般 ${signal}%${address}`;
+                state = 'is-warning';
+            } else {
+                icon.innerHTML = SYSTEM_ICONS.wifiWeak;
+                title = `无线已连接 · 信号较差 ${signal}%${address}`;
+                state = 'is-warning';
+            }
+        }
+        block.classList.toggle('is-warning', state === 'is-warning');
+        block.classList.toggle('is-error', state === 'is-error');
+        block.title = title;
+    },
+
+    renderVolumeStatus(info) {
+        const block = this.el.volumeBlock;
+        const icon = this.el.volumeIcon;
+        if (!block || !icon) return;
+        let title;
+        let state = '';
+        if (!info || !Number.isFinite(Number(info.level))) {
+            icon.innerHTML = SYSTEM_ICONS.mute;
+            title = '无法获取系统音量';
+            state = 'is-error';
+        } else {
+            const level = Math.max(0, Math.min(100, Math.round(Number(info.level))));
+            const muted = info.muted === true || level === 0;
+            if (muted) {
+                icon.innerHTML = SYSTEM_ICONS.mute;
+                title = '已静音，点击恢复';
+                state = 'is-error';
+            } else if (level < 34) {
+                icon.innerHTML = SYSTEM_ICONS.volumeLow;
+                title = `音量 ${level}%，点击静音`;
+                state = 'is-warning';
+            } else {
+                icon.innerHTML = SYSTEM_ICONS.volume;
+                title = `音量 ${level}%，点击静音`;
+            }
+        }
+        block.classList.toggle('is-warning', state === 'is-warning');
+        block.classList.toggle('is-error', state === 'is-error');
+        block.title = title;
+    },
+
     
     setUpdateStatus(text, state = '') {
         const el = this.el.updateStatus;
         if (!el) return;
         el.textContent = text;
-        el.classList.remove('has-update', 'is-latest');
+        el.classList.remove('has-update', 'is-latest', 'is-error');
         if (state) el.classList.add(state);
     },
 
@@ -3231,6 +3549,8 @@ const UI = {
         { key: 'clock', css: '--block-clock', fallback: 'auto' },
         { key: 'date', css: '--block-date', fallback: 'auto' },
         { key: 'weather', css: '--block-weather', fallback: 150 },
+        { key: 'network', css: '--block-network', fallback: 110 },
+        { key: 'volume', css: '--block-volume', fallback: 72 },
         { key: 'bottom', css: '--block-bottom', fallback: 0 },
         { key: 'controls', css: '--block-controls', fallback: 84 }
     ],
@@ -3241,6 +3561,8 @@ const UI = {
         this.MAIN_BLOCKS.forEach(({ key, css, fallback }) => {
             if (key === 'weather' && AppData.showWeather === false) return;
             if (key === 'timeline' && AppData.showTimeline === false) return;
+            if (key === 'network' && this.getEffectiveDisplayConfig().showNetwork === false) return;
+            if (key === 'volume' && this.getEffectiveDisplayConfig().showVolume === false) return;
             if (key === 'clock' && this.getEffectiveDisplayConfig().showClock !== true) return;
             if (key === 'date') {
                 const cfg = this.getEffectiveDisplayConfig();
@@ -3743,7 +4065,7 @@ const UI = {
             if (profile.customBottomText !== undefined && typeof profile.customBottomText !== 'string') {
                 throw new Error(`显示方案底部信息必须是文本：${profile.name}`);
             }
-            for (const field of ['showWeather', 'showTimeline', 'showClock', 'showCourseTime', 'showBottomText', 'showClockSeconds']) {
+            for (const field of ['showWeather', 'showTimeline', 'showClock', 'showCourseTime', 'showBottomText', 'showClockSeconds', 'showNetwork', 'showVolume']) {
                 if (profile[field] !== undefined && typeof profile[field] !== 'boolean') {
                     throw new Error(`显示方案 ${field} 必须是布尔值：${profile.name}`);
                 }
@@ -3786,7 +4108,7 @@ const UI = {
             if (!text) classes.push('empty');
             if (critical) classes.push('critical');
             const cls = classes.length ? ` class="${classes.join(' ')}"` : '';
-            const title = text && !secret ? ` title="${esc(text)}"` : '';
+            const title = text && !secret ? `` : '';
             const mark = critical ? '<i class="import-preview-critical-mark" aria-hidden="true">●</i>' : '';
             return `<div class="import-preview-item${critical ? ' is-critical' : ''}"><span>${mark}${esc(label)}</span><b${cls}${title}>${display}</b></div>`;
         };
@@ -3851,6 +4173,8 @@ const UI = {
             item('底部颜色', config?.bottomColor),
             item('文本位置', `${config?.bottomAlign === 'left' ? '左对齐' : config?.bottomAlign === 'center' ? '居中' : '右对齐'}${Number(config?.bottomOffset) ? ` · 垂直 ${config.bottomOffset} px` : ''}`),
             item('显示天气', config?.showWeather === false ? '已隐藏' : '显示'),
+            item('显示网络', config?.showNetwork === false ? '已隐藏' : '显示'),
+            item('显示音量', config?.showVolume === false ? '已隐藏' : '显示'),
             item('显示课表', config?.showTimeline === false ? '已隐藏' : '显示'),
             item('显示时钟', config?.showClock === true ? '显示' : '隐藏'),
             item('课程时间', config?.showCourseTime === false ? '已隐藏' : '显示'),
@@ -4243,6 +4567,8 @@ const UI = {
             showCourseTime: clone.showCourseTime !== false,
             showBottomText: clone.showBottomText !== false,
             showClockSeconds: clone.showClockSeconds !== false,
+            showNetwork: clone.showNetwork !== false,
+            showVolume: clone.showVolume !== false,
             alwaysOnTop: clone.alwaysOnTop === true,
             windowOpacity: normalizeWindowOpacity(clone.windowOpacity),
             countdownName: clone.countdownName || '',
@@ -4271,6 +4597,7 @@ const UI = {
             'weatherRefreshMinutes', 'autoStart', 'subjects', 'courses', 'weather',
             'bottomAlign', 'bottomOffset', 'showWeather', 'showTimeline', 'showClock', 'showCourseTime', 'showBottomText',
             'showClockSeconds', 'alwaysOnTop', 'windowOpacity',
+            'showNetwork', 'showVolume',
             'lastUpdateCheckAt', 'latestKnownVersion',
             'onboardingCompleted', 'onboardingCompletedAt']);
         Object.keys(clone).forEach((key) => {
@@ -4773,7 +5100,7 @@ const UI = {
         const details = APP_CONFIG.weatherProviders[provider] || APP_CONFIG.weatherProviders.qweather;
         const dialog = Dialog.show({
             title: `${details.label} 控制台`,
-            html: `<div class="provider-browser"><div class="provider-browser-toolbar"><span>若页面未显示或无法登录，请使用系统浏览器打开。</span><button id="btn-weather-provider-external" class="btn btn-secondary" type="button">在系统浏览器打开</button></div><span id="weather-provider-open-error" role="status"></span><iframe class="provider-browser-frame" src="${this.escapeHtml(details.url)}" title="${this.escapeHtml(details.label)} 控制台" referrerpolicy="no-referrer" sandbox="allow-forms allow-scripts allow-same-origin allow-popups"></iframe></div>`,
+            html: `<div class="provider-browser"><div class="provider-browser-toolbar"><span>若页面未显示或无法登录，请使用系统浏览器打开。</span><button id="btn-weather-provider-external" class="btn btn-secondary" type="button">在系统浏览器打开</button></div><span id="weather-provider-open-error" role="status"></span><iframe class="provider-browser-frame" src="${this.escapeHtml(details.url)}" referrerpolicy="no-referrer" sandbox="allow-forms allow-scripts allow-same-origin allow-popups"></iframe></div>`,
             wide: true,
             buttons: [{ text: '关闭', value: true, primary: true }]
         });
@@ -5014,6 +5341,8 @@ const UI = {
         EditData.showCourseTime = this.el.inputProfileShowCourseTime?.checked !== false;
         EditData.showBottomText = this.el.inputProfileShowBottom?.checked !== false;
         EditData.showClockSeconds = this.el.inputProfileShowSeconds?.checked !== false;
+        EditData.showNetwork = this.el.inputProfileShowNetwork?.checked !== false;
+        EditData.showVolume = this.el.inputProfileShowVolume?.checked !== false;
         EditData.blockOrder = this.normalizeBlockOrder(this.blockOrderDraft || EditData.blockOrder);
         EditData.courseRotation.startDate = Schedule.getDateKey(Schedule.getMonday(this.el.cycleStartDate.value));
         if (!Array.isArray(EditData.subjects)) EditData.subjects = [];
@@ -5044,6 +5373,8 @@ const UI = {
         if (this.el.inputProfileShowSeconds) this.el.inputProfileShowSeconds.checked = EditData.showClockSeconds !== false;
         if (this.el.inputProfileShowCourseTime) this.el.inputProfileShowCourseTime.checked = EditData.showCourseTime !== false;
         if (this.el.inputProfileShowBottom) this.el.inputProfileShowBottom.checked = EditData.showBottomText !== false;
+        if (this.el.inputProfileShowNetwork) this.el.inputProfileShowNetwork.checked = EditData.showNetwork !== false;
+        if (this.el.inputProfileShowVolume) this.el.inputProfileShowVolume.checked = EditData.showVolume !== false;
         ToggleSwitch.syncAll();
     },
 
@@ -5055,6 +5386,8 @@ const UI = {
         EditData.showClockSeconds = this.el.inputProfileShowSeconds?.checked !== false;
         EditData.showCourseTime = this.el.inputProfileShowCourseTime?.checked !== false;
         EditData.showBottomText = this.el.inputProfileShowBottom?.checked !== false;
+        EditData.showNetwork = this.el.inputProfileShowNetwork?.checked !== false;
+        EditData.showVolume = this.el.inputProfileShowVolume?.checked !== false;
     },
 
     previewDisplayProfileTheme(theme) {
@@ -5456,13 +5789,13 @@ const UI = {
         button.className = 'course-override-switch';
         button.setAttribute('role', 'switch');
         button.setAttribute('aria-checked', course.overridden === true ? 'true' : 'false');
-        button.setAttribute('aria-label', '临时调课');
+        button.setAttribute('aria-label', '临时');
         const track = document.createElement('span');
         track.className = 'course-override-switch-track';
         const knob = document.createElement('span');
         knob.className = 'course-override-switch-knob';
         track.appendChild(knob);
-        button.append(track, document.createTextNode('临时调课'));
+        button.append(track, document.createTextNode('临时'));
         button.addEventListener('click', (event) => {
             event.stopPropagation();
             if (button.disabled) return;
@@ -5888,7 +6221,7 @@ const UI = {
             if (this.el.timeline.children.length === 1 && this.el.timeline.firstElementChild.classList.contains('empty')) return;
             const emptyNode = document.createElement('div');
             emptyNode.className = 'time-node empty';
-            emptyNode.innerHTML = '<div class="time">--:--</div><div class="name" title="无">无</div>';
+            emptyNode.innerHTML = '<div class="time">--:--</div><div class="name">无</div>';
             this.el.timeline.appendChild(emptyNode);
             this.scheduleFitWindow();
             return;
@@ -5930,6 +6263,14 @@ const UI = {
             el.className = `time-node ${statusClass}${isAdjustedCourse ? ' override-course' : ''}`;
             el.dataset.status = statusClass;
             el.setAttribute('aria-current', statusClass === 'now' || statusClass === 'ending' ? 'true' : 'false');
+            if (statusClass === 'now' || statusClass === 'ending') {
+                const totalMs = actualEndTime - startTime;
+                const elapsedMs = now - startTime;
+                const progress = totalMs > 0 ? Math.min(1, Math.max(0, elapsedMs / totalMs)) : 0;
+                el.style.setProperty('--course-progress', `${(progress * 100).toFixed(2)}%`);
+            } else {
+                el.style.removeProperty('--course-progress');
+            }
             if (!existingNode) {
                 el.style.animationDelay = `${Math.min(index * 45, 360)}ms`;
                 const time = document.createElement('div');
@@ -6013,7 +6354,7 @@ const UI = {
             const color = this.getWarningColor(warning);
             const headline = this.escapeHtml(warning.headline);
             const event = this.escapeHtml(warning.event);
-            warnHtml = `<div class="weather-warning" style="--warning-color: ${color}" title="${headline}" role="status">${ICONS.warn}<span>${event}</span></div>`;
+            warnHtml = `<div class="weather-warning" style="--warning-color: ${color}" role="status">${ICONS.warn}<span>${event}</span></div>`;
         }
         const weatherSignature = JSON.stringify({ weather: w, warning });
         const changed = this.weatherSignature !== weatherSignature;
@@ -6025,8 +6366,8 @@ const UI = {
                 <div class="weather-icon">${ICONS.weather}</div>
                 <div class="weather-temp">${w.temp}</div>
                 <div class="weather-details">
-                    <div class="weather-desc" title="${this.escapeHtml(w.desc)}">${this.escapeHtml(w.desc)}</div>
-                    <div class="weather-wind" title="风速">${this.escapeHtml(w.wind || '')}</div>
+                    <div class="weather-desc">${this.escapeHtml(w.desc)}</div>
+                    <div class="weather-wind">${this.escapeHtml(w.wind || '')}</div>
                 </div>
             </div>
             ${warnHtml}
@@ -6174,6 +6515,7 @@ const App = {
         clearInterval(this.weatherRefreshTimer);
         this.courseRefreshTimer = setInterval(() => this.refreshCourses(), 5000);
         this.scheduleNextWeatherRefresh();
+        SystemMonitor.start();
     },
     scheduleNextWeatherRefresh() {
         clearInterval(this.weatherRefreshTimer);
@@ -6194,6 +6536,7 @@ const App = {
             void Logger.info('开始退出应用', { module: 'lifecycle', action: 'shutdown-start', context: { source } });
             try { Dialog.close(null); } catch (error) { }
             UI.stopClock();
+            SystemMonitor.stop();
             clearInterval(this.courseRefreshTimer);
             clearInterval(this.weatherRefreshTimer);
             clearTimeout(UI.fitWidthTimer);

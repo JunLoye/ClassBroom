@@ -215,7 +215,11 @@ body.measuring-width .widget-block[data-block="bottom"] {
 } }
 .time-node.now {
   padding: 2px 3px;
-  background: rgba(234, 88, 12, 0.1);
+  background: linear-gradient(to right,
+    rgba(234, 88, 12, 0.24) 0,
+    rgba(234, 88, 12, 0.24) var(--course-progress, 0%),
+    rgba(234, 88, 12, 0.06) var(--course-progress, 0%),
+    rgba(234, 88, 12, 0.06) 100%);
   border-radius: 6px;
 }
 .time-node.now .name {
@@ -249,7 +253,11 @@ body.measuring-width .widget-block[data-block="bottom"] {
 }
 .time-node.ending {
   padding: 2px 3px;
-  background: rgba(234, 88, 12, 0.06);
+  background: linear-gradient(to right,
+    rgba(234, 88, 12, 0.2) 0,
+    rgba(234, 88, 12, 0.2) var(--course-progress, 100%),
+    rgba(234, 88, 12, 0.05) var(--course-progress, 100%),
+    rgba(234, 88, 12, 0.05) 100%);
   border-radius: 6px;
   animation: ending-slide 900ms ease-in-out infinite alternate;
 }

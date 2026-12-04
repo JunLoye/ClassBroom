@@ -212,6 +212,7 @@
   .update-status { flex: 1; min-width: 180px; font-size: calc(13px * var(--fs-scale)); font-weight: 700; color: var(--text-sub); }
   .update-status.has-update { color: var(--accent-orange); }
   .update-status.is-latest { color: var(--accent-cyan); }
+  .update-status.is-error { color: var(--accent-red); }
   .update-actions { display: flex; gap: 8px; flex-shrink: 0; }
   .update-actions .btn { min-width: 92px; height: var(--control-height); font-size: calc(12px * var(--fs-scale)); }
   .update-dialog { display: flex; flex-direction: column; gap: 8px; }
@@ -1007,15 +1008,21 @@
       <div class="widget-block clock-container" id="clock-block" data-block="clock"></div>
       <div class="widget-block date-container" id="date-block" data-block="date"></div>
       <div class="widget-block weather-container" id="weather" data-block="weather"></div>
+      <div class="widget-block sys-block" id="network-block" data-block="network">
+        <span class="sys-icon" id="network-icon"></span>
+      </div>
+      <div class="widget-block sys-block sys-block-click" id="volume-block" data-block="volume" role="button" tabindex="0">
+        <span class="sys-icon" id="volume-icon"></span>
+      </div>
       <div class="widget-block" id="bottom-info-block" data-block="bottom">
         <div id="custom-bottom-info" aria-live="polite"></div>
       </div>
       <div class="widget-block window-controls" data-block="controls">
-        <div id="refresh-hint" class="refresh-hint" title="正在刷新天气"><span class="refresh-dot"></span></div>
-        <button id="btn-settings" class="icon-btn" title="设置">
+        <div id="refresh-hint" class="refresh-hint"><span class="refresh-dot"></span></div>
+        <button id="btn-settings" class="icon-btn">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
         </button>
-        <button id="btn-refresh" class="icon-btn" title="刷新数据">
+        <button id="btn-refresh" class="icon-btn">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21v-5h-5"/></svg>
         </button>
       </div>
@@ -1025,7 +1032,7 @@
 
   <div id="view-onboarding" class="hidden">
     <div class="onboarding-header">
-      <div class="onboarding-drag-handle" id="onboarding-drag-handle" title="按住拖动窗口"></div>
+      <div class="onboarding-drag-handle" id="onboarding-drag-handle"></div>
       <div class="onboarding-title">欢迎使用 ClassBroom</div>
     </div>
     <div class="onboarding-body" id="onboarding-body">
@@ -1088,7 +1095,7 @@
       <div id="settings-actions" class="settings-actions">
         <input type="hidden" id="input-theme" value="default">
         <div class="settings-more" id="settings-more">
-          <button id="btn-settings-more" class="btn btn-secondary settings-more-trigger" type="button" aria-haspopup="menu" aria-expanded="false" title="更多设置">
+          <button id="btn-settings-more" class="btn btn-secondary settings-more-trigger" type="button" aria-haspopup="menu" aria-expanded="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
           </button>
           <div class="settings-more-menu" id="settings-more-menu" role="menu" hidden>
@@ -1192,18 +1199,7 @@
             <div id="weather-provider-hint" class="settings-guide-tip"></div>
           </div>
         </section>
-        <section id="weather-qweather-guide" class="settings-section">
-          <h3 class="settings-section-title">配置指引</h3>
-          <div class="settings-section-body settings-guide">
-            <ol>
-              <li>在 <b>QWeather</b> 控制台 <b>项目管理</b> 中创建项目，获取 <b>项目 ID</b>（填到 SUB）。</li>
-              <li>在同一项目下创建 <b>凭据</b>，得到 <b>凭据 ID</b>（KID）与 <b>Ed25519 私钥</b>（PEM），<b>开发者 ID</b> 填到 ISS。</li>
-              <li>API Host 使用控制台显示的 <b>专属域名</b>，只填域名，不带 <b>https://</b> 与路径。</li>
-              <li>经纬度按 <b>经度,纬度</b> 顺序填写，中间用英文逗号分隔；地区名称仅用于界面展示。</li>
-            </ol>
-            <div class="settings-guide-tip">私钥等同密码，请勿外泄</div>
-          </div>
-        </section>
+
         <section class="settings-section">
           <h3 class="settings-section-title">位置与刷新</h3>
           <div class="settings-section-body">
@@ -1243,10 +1239,24 @@
             <div class="form-group"><label for="input-private-key">私钥（PEM）</label><textarea id="input-private-key" autocomplete="off" spellcheck="false" placeholder="-----BEGIN PRIVATE KEY-----..."></textarea></div>
           </div>
         </section>
+
         <section id="weather-api-key-section" class="settings-section" hidden>
           <h3 class="settings-section-title">API Key</h3>
           <div class="settings-section-body">
             <div class="form-group"><label for="input-weather-api-key">服务商密钥</label><input type="password" id="input-weather-api-key" data-secret autocomplete="off" spellcheck="false" placeholder="输入 API Key"></div>
+          </div>
+        </section>
+
+        <section id="weather-qweather-guide" class="settings-section">
+          <h3 class="settings-section-title">配置指引</h3>
+          <div class="settings-section-body settings-guide">
+            <ol>
+              <li>在 <b>QWeather</b> 控制台 <b>项目管理</b> 中创建项目，获取 <b>项目 ID</b>（填到 SUB）。</li>
+              <li>在同一项目下创建 <b>凭据</b>，得到 <b>凭据 ID</b>（KID）与 <b>Ed25519 私钥</b>（PEM），<b>开发者 ID</b> 填到 ISS。</li>
+              <li>API Host 使用控制台显示的 <b>专属域名</b>，只填域名，不带 <b>https://</b> 与路径。</li>
+              <li>经纬度按 <b>经度,纬度</b> 顺序填写，中间用英文逗号分隔；地区名称仅用于界面展示。</li>
+            </ol>
+            <div class="settings-guide-tip">私钥等同密码，请勿外泄</div>
           </div>
         </section>
       </div>
@@ -1257,7 +1267,7 @@
         </div>
         <div class="course-day-row">
           <div class="day-selector course-day-tabs" id="day-selector"></div>
-          <button type="button" id="btn-course-more" class="btn btn-secondary course-more-btn" aria-expanded="false" aria-controls="course-more-panel" title="更多课表设置">更多设置</button>
+          <button type="button" id="btn-course-more" class="btn btn-secondary course-more-btn" aria-expanded="false" aria-controls="course-more-panel">更多设置</button>
         </div>
         <div class="course-more-panel" id="course-more-panel" hidden>
           <details class="course-tools-details" id="course-schedule-details">
@@ -1313,6 +1323,8 @@
                 <div class="profile-toggle-group-title">顶部栏</div>
                 <label class="switch-row" for="input-profile-show-weather"><input type="checkbox" id="input-profile-show-weather" checked>天气</label>
                 <label class="switch-row" for="input-profile-show-timeline"><input type="checkbox" id="input-profile-show-timeline" checked>课表</label>
+                <label class="switch-row" for="input-profile-show-network"><input type="checkbox" id="input-profile-show-network" checked>网络</label>
+                <label class="switch-row" for="input-profile-show-volume"><input type="checkbox" id="input-profile-show-volume" checked>音量</label>
                 <label class="switch-row" for="input-profile-show-clock"><input type="checkbox" id="input-profile-show-clock">时钟</label>
                 <label class="switch-row" for="input-profile-show-date"><input type="checkbox" id="input-profile-show-date">日期</label>
                 <label class="switch-row" for="input-profile-show-seconds"><input type="checkbox" id="input-profile-show-seconds" checked>显示秒数</label>
@@ -1376,35 +1388,35 @@
             <div class="placeholder-group">
               <h4>时间</h4>
               <div class="placeholder-chips">
-                <button type="button" class="placeholder-token" data-placeholder="{time}" title="当前时分秒">{time}</button>
-                <button type="button" class="placeholder-token" data-placeholder="{date}" title="当前日期">{date}</button>
-                <button type="button" class="placeholder-token" data-placeholder="{datetime}" title="完整日期时间">{datetime}</button>
-                <button type="button" class="placeholder-token" data-placeholder="{weekday}" title="星期几">{weekday}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{time}">{time}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{date}">{date}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{datetime}">{datetime}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{weekday}">{weekday}</button>
               </div>
             </div>
             <div class="placeholder-group">
               <h4>课程</h4>
               <div class="placeholder-chips">
-                <button type="button" class="placeholder-token" data-placeholder="{course}" title="正在进行的课程">{course}</button>
-                <button type="button" class="placeholder-token" data-placeholder="{nextCourse}" title="下一节课程">{nextCourse}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{course}">{course}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{nextCourse}">{nextCourse}</button>
               </div>
             </div>
             <div class="placeholder-group">
               <h4>天气</h4>
               <div class="placeholder-chips">
-                <button type="button" class="placeholder-token" data-placeholder="{temperature}" title="当前气温">{temperature}</button>
-                <button type="button" class="placeholder-token" data-placeholder="{weather}" title="天气描述与风力">{weather}</button>
-                <button type="button" class="placeholder-token" data-placeholder="{location}" title="经纬度">{location}</button>
-                <button type="button" class="placeholder-token" data-placeholder="{real_location}" title="地区名称">{real_location}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{temperature}">{temperature}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{weather}">{weather}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{location}">{location}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{real_location}">{real_location}</button>
               </div>
             </div>
             <div class="placeholder-group">
               <h4>倒计时</h4>
               <div class="placeholder-chips">
-                <button type="button" class="placeholder-token" data-placeholder="{targetName}" title="倒计时名称">{targetName}</button>
-                <button type="button" class="placeholder-token" data-placeholder="{targetDate}" title="目标日期">{targetDate}</button>
-                <button type="button" class="placeholder-token" data-placeholder="{daysTo}" title="距目标日期的天数">{daysTo}</button>
-                <button type="button" class="placeholder-token" data-placeholder="{daysTo:2027-06-07}" title="距指定日期的天数">{daysTo:日期}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{targetName}">{targetName}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{targetDate}">{targetDate}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{daysTo}">{daysTo}</button>
+                <button type="button" class="placeholder-token" data-placeholder="{daysTo:2027-06-07}">{daysTo:日期}</button>
               </div>
             </div>
           </div>
@@ -1449,7 +1461,7 @@
       </div>
     </div>
     <div class="settings-footer">
-      <button id="btn-close-settings" class="btn btn-primary" type="button">收起设置</button>
+      <button id="btn-close-settings" class="btn btn-primary" type="button">保存并收起</button>
     </div>
   </div>
 
