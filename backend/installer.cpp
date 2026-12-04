@@ -45,6 +45,7 @@ constexpr COLORREF COLOR_TEAL = RGB(18, 91, 87);
 constexpr COLORREF COLOR_TEAL_DARK = RGB(13, 69, 66);
 constexpr COLORREF COLOR_LIME = RGB(194, 230, 151);
 constexpr COLORREF COLOR_LINE = RGB(223, 232, 229);
+constexpr COLORREF COLOR_ACCENT_RED = RGB(255, 139, 128);
 
 HWND windowHandle = nullptr;
 HWND pathEdit = nullptr;
@@ -54,6 +55,7 @@ HWND progressBar = nullptr;
 HWND statusLabel = nullptr;
 HWND installButton = nullptr;
 HWND cancelButton = nullptr;
+HWND backButton = nullptr;
 HWND launchCheck = nullptr;
 HWND windowCloseButton = nullptr;
 HWND windowMinimizeButton = nullptr;
@@ -66,12 +68,15 @@ HFONT buttonFont = nullptr;
 HBRUSH checkBackgroundBrush = nullptr;
 std::wstring installDirectory;
 std::wstring applicationVersion = L"unknown";
-std::wstring installStatus = L"安装后将创建开始菜单快捷方式。";
+std::wstring installStatus = L"开始菜单快捷方式会自动创建。";
 std::wstring errorMessage;
 std::mutex errorMutex;
 std::thread installThread;
 std::atomic<bool> installSucceeded{false};
 bool installStarted = false;
+bool showingGuidePage = true;
+bool desktopShortcutSelected = false;
+bool launchAfterInstall = true;
 int targetProgress = 0;
 int displayedProgress = 0;
 UINT currentDpi = 96;
@@ -207,7 +212,7 @@ void buildPackage(const fs::path& sourceDirectory, const fs::path& outputPath, c
     if (!fs::is_directory(sourceDirectory)) throw std::runtime_error("Build output directory does not exist.");
     std::vector<fs::path> files;
     const std::vector<std::wstring> packageNames = {
-        APP_EXE, HELPER_EXE, L"resources.neu", L"app.ico", L"tray.ico", L"WebView2Loader.dll"
+        APP_EXE, HELPER_EXE, L"resources.neu", L"app.ico", L"app.ico", L"WebView2Loader.dll"
     };
     for (const auto& name : packageNames) {
         const fs::path file = sourceDirectory / name;
@@ -333,8 +338,8 @@ void loadPackageIcons() {
         const auto imageOffset = readIconUint32(iconData, bestEntry + 12);
         if (imageOffset > iconData.size() || imageSize > iconData.size() - imageOffset) return;
         BYTE* imageData = iconData.data() + imageOffset;
-        applicationIcon = CreateIconFromResourceEx(imageData, imageSize, TRUE, 0x00030000, 48, 48, LR_DEFAULTCOLOR);
-        smallApplicationIcon = CreateIconFromResourceEx(imageData, imageSize, TRUE, 0x00030000, 20, 20, LR_DEFAULTCOLOR);
+        applicationIcon = CreateIconFromResourceEx(imageData, imageSize, TRUE, 0x00030000, 128, 128, LR_DEFAULTCOLOR);
+        smallApplicationIcon = CreateIconFromResourceEx(imageData, imageSize, TRUE, 0x00030000, 32, 32, LR_DEFAULTCOLOR);
         return;
     }
 }
@@ -520,15 +525,17 @@ void updateUiFonts() {
     setControlFont(browseButton, buttonFont);
     setControlFont(installButton, buttonFont);
     setControlFont(cancelButton, buttonFont);
+    setControlFont(backButton, buttonFont);
     setControlFont(desktopCheck, bodyFont);
     setControlFont(launchCheck, bodyFont);
 }
 
 void layoutControls() {
-    SetWindowPos(pathEdit, nullptr, scaleForDpi(72), scaleForDpi(300), scaleForDpi(582), scaleForDpi(42), SWP_NOZORDER);
-    SetWindowPos(browseButton, nullptr, scaleForDpi(674), scaleForDpi(302), scaleForDpi(128), scaleForDpi(38), SWP_NOZORDER);
-    SetWindowPos(installButton, nullptr, scaleForDpi(634), scaleForDpi(518), scaleForDpi(168), scaleForDpi(42), SWP_NOZORDER);
-    SetWindowPos(cancelButton, nullptr, scaleForDpi(536), scaleForDpi(518), scaleForDpi(86), scaleForDpi(42), SWP_NOZORDER);
+    SetWindowPos(pathEdit, nullptr, scaleForDpi(72), scaleForDpi(300), scaleForDpi(628), scaleForDpi(42), SWP_NOZORDER);
+    SetWindowPos(browseButton, nullptr, scaleForDpi(714), scaleForDpi(302), scaleForDpi(88), scaleForDpi(38), SWP_NOZORDER);
+    SetWindowPos(installButton, nullptr, scaleForDpi(650), scaleForDpi(518), scaleForDpi(152), scaleForDpi(42), SWP_NOZORDER);
+    SetWindowPos(cancelButton, nullptr, scaleForDpi(556), scaleForDpi(518), scaleForDpi(82), scaleForDpi(42), SWP_NOZORDER);
+    SetWindowPos(backButton, nullptr, scaleForDpi(462), scaleForDpi(518), scaleForDpi(82), scaleForDpi(42), SWP_NOZORDER);
     SetWindowPos(desktopCheck, nullptr, scaleForDpi(72), scaleForDpi(368), scaleForDpi(280), scaleForDpi(30), SWP_NOZORDER);
     SetWindowPos(launchCheck, nullptr, scaleForDpi(72), scaleForDpi(368), scaleForDpi(340), scaleForDpi(30), SWP_NOZORDER);
     SetWindowPos(windowMinimizeButton, nullptr, scaleForDpi(772), 0, scaleForDpi(44), scaleForDpi(40), SWP_NOZORDER);
@@ -541,6 +548,21 @@ void drawText(HDC dc, const wchar_t* text, RECT rect, HFONT font, COLORREF color
     SetTextColor(dc, color);
     DrawTextW(dc, text, -1, &rect, flags);
     SelectObject(dc, previousFont);
+}
+
+void setGuidePage(bool showGuide) {
+    showingGuidePage = showGuide;
+    const auto transitionControl = [](HWND control, bool show) {
+        const DWORD flags = AW_SLIDE | (show ? AW_HOR_POSITIVE : (AW_HIDE | AW_HOR_NEGATIVE));
+        if (!AnimateWindow(control, 120, flags)) ShowWindow(control, show ? SW_SHOW : SW_HIDE);
+    };
+    transitionControl(pathEdit, !showGuide);
+    transitionControl(browseButton, !showGuide);
+    transitionControl(desktopCheck, !showGuide);
+    transitionControl(backButton, !showGuide);
+    ShowWindow(cancelButton, SW_SHOW);
+    SetWindowTextW(installButton, showGuide ? L"下一步" : L"安装 ClassBroom");
+    InvalidateRect(windowHandle, nullptr, FALSE);
 }
 
 void drawRoundedRectangle(HDC dc, RECT rect, COLORREF fill, COLORREF border, int radius = 12) {
@@ -577,10 +599,10 @@ void drawButton(const DRAWITEMSTRUCT& item) {
         RECT rect = item.rcItem;
         COLORREF glyph = RGB(226, 242, 237);
         if (chromeClose && (hovered || pressed)) {
-            HBRUSH closeBrush = CreateSolidBrush(pressed ? RGB(157, 43, 40) : RGB(190, 55, 49));
+            HBRUSH closeBrush = CreateSolidBrush(pressed ? COLOR_TEAL_DARK : RGB(35, 91, 85));
             FillRect(item.hDC, &rect, closeBrush);
             DeleteObject(closeBrush);
-            glyph = COLOR_CARD;
+            glyph = COLOR_ACCENT_RED;
         } else if (hovered) {
             HBRUSH hoverBrush = CreateSolidBrush(RGB(35, 111, 103));
             FillRect(item.hDC, &rect, hoverBrush);
@@ -632,22 +654,51 @@ void drawButton(const DRAWITEMSTRUCT& item) {
     wchar_t label[64] = {};
     GetWindowTextW(item.hwndItem, label, static_cast<int>(std::size(label)));
     drawText(item.hDC, label, item.rcItem, buttonFont, text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    if ((item.itemState & ODS_FOCUS) != 0) {
-        RECT focusRect = item.rcItem;
-        InflateRect(&focusRect, -scaleForDpi(6), -scaleForDpi(6));
-        DrawFocusRect(item.hDC, &focusRect);
+}
+
+void drawCheckBox(const DRAWITEMSTRUCT& item) {
+    RECT rect = item.rcItem;
+    const int boxSize = scaleForDpi(18);
+    const int boxTop = rect.top + ((rect.bottom - rect.top) - boxSize) / 2;
+    RECT box{rect.left, boxTop, rect.left + boxSize, boxTop + boxSize};
+    const bool checked = item.CtlID == 1003 ? desktopShortcutSelected : launchAfterInstall;
+    drawRoundedRectangle(item.hDC, box, checked ? COLOR_TEAL : COLOR_CARD,
+        checked ? COLOR_TEAL : RGB(174, 193, 188), scaleForDpi(5));
+    if (checked) {
+        HPEN pen = CreatePen(PS_SOLID, scaleForDpi(2), COLOR_CARD);
+        HGDIOBJ previousPen = SelectObject(item.hDC, pen);
+        MoveToEx(item.hDC, box.left + scaleForDpi(4), box.top + scaleForDpi(9), nullptr);
+        LineTo(item.hDC, box.left + scaleForDpi(7), box.top + scaleForDpi(12));
+        LineTo(item.hDC, box.left + scaleForDpi(14), box.top + scaleForDpi(5));
+        SelectObject(item.hDC, previousPen);
+        DeleteObject(pen);
     }
+    RECT label{box.right + scaleForDpi(10), rect.top, rect.right, rect.bottom};
+    wchar_t text[64] = {};
+    GetWindowTextW(item.hwndItem, text, static_cast<int>(std::size(text)));
+    drawText(item.hDC, text, label, bodyFont, COLOR_INK, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+}
+
+LRESULT CALLBACK pathEditProcedure(HWND control, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    if (message == WM_KEYDOWN && wParam == VK_RETURN) {
+        SendMessageW(GetParent(control), WM_COMMAND, MAKEWPARAM(1005, BN_CLICKED), reinterpret_cast<LPARAM>(installButton));
+        return 0;
+    }
+    return DefSubclassProc(control, message, wParam, lParam);
 }
 
 void setInstallingState() {
     installStarted = true;
     installSucceeded = false;
+    errorMessage.clear();
     targetProgress = 0;
     displayedProgress = 0;
     ShowWindow(pathEdit, SW_HIDE);
     ShowWindow(browseButton, SW_HIDE);
     ShowWindow(desktopCheck, SW_HIDE);
     ShowWindow(launchCheck, SW_HIDE);
+    ShowWindow(backButton, SW_HIDE);
+    ShowWindow(cancelButton, SW_HIDE);
     EnableWindow(installButton, FALSE);
     SetWindowTextW(installButton, L"正在安装");
     installStatus = L"正在准备安装文件...";
@@ -658,7 +709,7 @@ void setInstallingState() {
         return value;
     }();
     installDirectory = selectedPath;
-    const bool makeDesktopShortcut = SendMessageW(desktopCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    const bool makeDesktopShortcut = desktopShortcutSelected;
     SetTimer(windowHandle, TIMER_PROGRESS, 16, nullptr);
     InvalidateRect(windowHandle, nullptr, FALSE);
     installThread = std::thread([selectedPath, makeDesktopShortcut] {
@@ -698,33 +749,47 @@ LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam, LPARA
     case WM_CREATE: {
         checkBackgroundBrush = CreateSolidBrush(COLOR_CARD);
 
-        pathEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", getDefaultInstallDirectory().c_str(), WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 72, 300, 582, 42, window, reinterpret_cast<HMENU>(1001), nullptr, nullptr);
+        pathEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", getDefaultInstallDirectory().c_str(), WS_CHILD | ES_AUTOHSCROLL, 72, 300, 628, 42, window, reinterpret_cast<HMENU>(1001), nullptr, nullptr);
         setControlFont(pathEdit, bodyFont);
-        browseButton = CreateWindowW(L"BUTTON", L"浏览文件夹", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 674, 302, 128, 38, window, reinterpret_cast<HMENU>(1002), nullptr, nullptr);
-        installButton = CreateWindowW(L"BUTTON", L"安装 ClassBroom", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 634, 518, 168, 42, window, reinterpret_cast<HMENU>(1005), nullptr, nullptr);
+        browseButton = CreateWindowW(L"BUTTON", L"浏览", WS_CHILD | BS_OWNERDRAW, 714, 302, 88, 38, window, reinterpret_cast<HMENU>(1002), nullptr, nullptr);
+        installButton = CreateWindowW(L"BUTTON", L"下一步", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 650, 518, 152, 42, window, reinterpret_cast<HMENU>(1005), nullptr, nullptr);
         cancelButton = CreateWindowW(L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 536, 518, 86, 42, window, reinterpret_cast<HMENU>(1006), nullptr, nullptr);
-        desktopCheck = CreateWindowW(L"BUTTON", L"创建桌面快捷方式", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 72, 368, 280, 30, window, reinterpret_cast<HMENU>(1003), nullptr, nullptr);
-        launchCheck = CreateWindowW(L"BUTTON", L"安装完成后启动 ClassBroom", WS_CHILD | BS_AUTOCHECKBOX, 72, 368, 340, 30, window, reinterpret_cast<HMENU>(1004), nullptr, nullptr);
+        backButton = CreateWindowW(L"BUTTON", L"上一步", WS_CHILD | BS_OWNERDRAW, 462, 518, 82, 42, window, reinterpret_cast<HMENU>(1009), nullptr, nullptr);
+        desktopCheck = CreateWindowW(L"BUTTON", L"创建桌面快捷方式", WS_CHILD | BS_OWNERDRAW, 72, 368, 280, 30, window, reinterpret_cast<HMENU>(1003), nullptr, nullptr);
+        launchCheck = CreateWindowW(L"BUTTON", L"安装完成后启动 ClassBroom", WS_CHILD | BS_OWNERDRAW, 72, 368, 340, 30, window, reinterpret_cast<HMENU>(1004), nullptr, nullptr);
         windowMinimizeButton = CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 772, 0, 44, 40, window, reinterpret_cast<HMENU>(1007), nullptr, nullptr);
         windowCloseButton = CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 816, 0, 44, 40, window, reinterpret_cast<HMENU>(1008), nullptr, nullptr);
         updateUiFonts();
         layoutControls();
-        SendMessageW(launchCheck, BM_SETCHECK, BST_CHECKED, 0);
         SetWindowSubclass(browseButton, buttonProcedure, 1, 0);
         SetWindowSubclass(installButton, buttonProcedure, 1, 0);
         SetWindowSubclass(cancelButton, buttonProcedure, 1, 0);
+        SetWindowSubclass(backButton, buttonProcedure, 1, 0);
         SetWindowSubclass(windowMinimizeButton, buttonProcedure, 1, 0);
         SetWindowSubclass(windowCloseButton, buttonProcedure, 1, 0);
+        SetWindowSubclass(pathEdit, pathEditProcedure, 1, 0);
+        setGuidePage(true);
         return 0;
     }
     case WM_COMMAND:
         switch (LOWORD(wParam)) {
         case 1002: browseForDirectory(); return 0;
+        case 1003:
+        case 1004: {
+            const bool checked = LOWORD(wParam) == 1003 ? desktopShortcutSelected : launchAfterInstall;
+            if (LOWORD(wParam) == 1003) desktopShortcutSelected = !checked;
+            else launchAfterInstall = !checked;
+            HWND check = GetDlgItem(window, LOWORD(wParam));
+            InvalidateRect(check, nullptr, FALSE);
+            return 0;
+        }
         case 1005:
-            if (!installStarted) {
+            if (showingGuidePage) {
+                setGuidePage(false);
+            } else if (!installStarted) {
                 setInstallingState();
             } else if (installSucceeded) {
-                if (SendMessageW(launchCheck, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+                if (launchAfterInstall) {
                     ShellExecuteW(nullptr, L"open", (fs::path(installDirectory) / APP_EXE).c_str(), nullptr, installDirectory.c_str(), SW_SHOWNORMAL);
                 }
                 DestroyWindow(window);
@@ -732,6 +797,9 @@ LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam, LPARA
             return 0;
         case 1006:
             if (!installStarted || installSucceeded) DestroyWindow(window);
+            return 0;
+        case 1009:
+            if (!installStarted && !installSucceeded) setGuidePage(true);
             return 0;
         case 1007:
             ShowWindow(window, SW_MINIMIZE);
@@ -749,7 +817,11 @@ LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam, LPARA
     }
     case WM_DRAWITEM: {
         const auto* item = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
-        if (item->CtlID == 1002 || item->CtlID == 1005 || item->CtlID == 1006 || item->CtlID == 1007 || item->CtlID == 1008) {
+        if (item->CtlID == 1003 || item->CtlID == 1004) {
+            drawCheckBox(*item);
+            return TRUE;
+        }
+        if (item->CtlID == 1002 || item->CtlID == 1005 || item->CtlID == 1006 || item->CtlID == 1007 || item->CtlID == 1008 || item->CtlID == 1009) {
             drawButton(*item);
             return TRUE;
         }
@@ -792,9 +864,12 @@ LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam, LPARA
         KillTimer(window, TIMER_PROGRESS);
         if (installSucceeded) {
             targetProgress = 100;
+            displayedProgress = 100;
             installStatus = L"ClassBroom 已成功安装。";
             SetWindowTextW(installButton, L"完成并启动");
             EnableWindow(installButton, TRUE);
+            ShowWindow(backButton, SW_HIDE);
+            ShowWindow(cancelButton, SW_SHOW);
             ShowWindow(launchCheck, SW_SHOW);
             SetWindowTextW(cancelButton, L"关闭");
         } else {
@@ -802,9 +877,12 @@ LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam, LPARA
             installStatus = errorMessage;
             SetWindowTextW(installButton, L"重试安装");
             EnableWindow(installButton, TRUE);
+            ShowWindow(backButton, SW_SHOW);
+            ShowWindow(cancelButton, SW_SHOW);
             ShowWindow(pathEdit, SW_SHOW);
             ShowWindow(browseButton, SW_SHOW);
             ShowWindow(desktopCheck, SW_SHOW);
+            showingGuidePage = false;
             installStarted = false;
         }
         InvalidateRect(window, nullptr, FALSE);
@@ -845,39 +923,73 @@ LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam, LPARA
         RECT captionTitle{scaleForDpi(50), 0, scaleForDpi(300), scaleForDpi(40)};
         drawText(dc, L"ClassBroom 安装程序", captionTitle, smallFont, COLOR_CARD, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        RECT mark{scaleForDpi(48), scaleForDpi(42), scaleForDpi(100), scaleForDpi(94)};
+        RECT mark{scaleForDpi(46), scaleForDpi(40), scaleForDpi(104), scaleForDpi(98)};
         if (applicationIcon) {
-            DrawIconEx(dc, mark.left + scaleForDpi(3), mark.top + scaleForDpi(3), applicationIcon, scaleForDpi(46), scaleForDpi(46), 0, nullptr, DI_NORMAL);
+            DrawIconEx(dc, mark.left + scaleForDpi(3), mark.top + scaleForDpi(3), applicationIcon, scaleForDpi(52), scaleForDpi(52), 0, nullptr, DI_NORMAL);
         } else {
             drawRoundedRectangle(dc, mark, COLOR_LIME, COLOR_LIME, scaleForDpi(16));
             drawText(dc, L"C", mark, titleFont, COLOR_TEAL_DARK, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
-        RECT eyebrow{scaleForDpi(118), scaleForDpi(40), scaleForDpi(440), scaleForDpi(60)};
-        drawText(dc, L"CLASSROOM COMPANION", eyebrow, smallFont, COLOR_LIME, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        RECT title{scaleForDpi(116), scaleForDpi(59), client.right - scaleForDpi(40), scaleForDpi(108)};
+        RECT eyebrow{scaleForDpi(120), scaleForDpi(42), scaleForDpi(440), scaleForDpi(60)};
+        drawText(dc, L"课程与天气桌面助手", eyebrow, smallFont, COLOR_LIME, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        RECT title{scaleForDpi(118), scaleForDpi(58), client.right - scaleForDpi(40), scaleForDpi(108)};
         drawText(dc, L"ClassBroom", title, titleFont, COLOR_CARD, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         RECT subtitle{scaleForDpi(52), scaleForDpi(119), client.right - scaleForDpi(48), scaleForDpi(151)};
-        drawText(dc, L"桌面课程与天气工具", subtitle, bodyFont, RGB(218, 237, 232), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        drawText(dc, L"课程、天气和日常安排，桌面一眼掌握", subtitle, bodyFont, RGB(218, 237, 232), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         RECT card{scaleForDpi(38), scaleForDpi(196), client.right - scaleForDpi(38), scaleForDpi(490)};
         drawRoundedRectangle(dc, card, COLOR_CARD, COLOR_LINE, scaleForDpi(18));
-        RECT section{scaleForDpi(72), scaleForDpi(218), scaleForDpi(260), scaleForDpi(240)};
-        drawText(dc, L"安装选项", section, buttonFont, COLOR_INK, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        RECT pathLabel{scaleForDpi(72), scaleForDpi(263), scaleForDpi(350), scaleForDpi(286)};
-        drawText(dc, L"安装位置", pathLabel, smallFont, COLOR_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        if (showingGuidePage) {
+            RECT section{scaleForDpi(72), scaleForDpi(216), scaleForDpi(400), scaleForDpi(246)};
+            drawText(dc, L"安装前说明", section, buttonFont, COLOR_INK, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            RECT intro{scaleForDpi(72), scaleForDpi(250), client.right - scaleForDpi(72), scaleForDpi(285)};
+            drawText(dc, L"ClassBroom 将课程表和天气信息放在桌面边缘，安装后即可快速查看。", intro, bodyFont, COLOR_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        if (installStarted || installSucceeded) {
-            RECT status{scaleForDpi(72), scaleForDpi(416), client.right - scaleForDpi(72), scaleForDpi(442)};
-            drawText(dc, installStatus.c_str(), status, bodyFont, installSucceeded ? COLOR_TEAL : COLOR_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            RECT track{scaleForDpi(72), scaleForDpi(454), client.right - scaleForDpi(72), scaleForDpi(462)};
-            drawRoundedRectangle(dc, track, RGB(232, 240, 237), RGB(232, 240, 237), scaleForDpi(8));
-            RECT progress = track;
-            progress.right = progress.left + (progress.right - progress.left) * displayedProgress / 100;
-            if (progress.right > progress.left) drawRoundedRectangle(dc, progress, COLOR_TEAL, COLOR_TEAL, scaleForDpi(8));
+            const wchar_t* guideTitles[] = { L"维护课表", L"配置天气", L"快速打开" };
+            const wchar_t* guideDetails[] = {
+                L"在设置的“课表”页添加课程、时间和每周安排。",
+                L"在设置的“天气”页选择服务商并配置所在地区。",
+                L"安装后可从开始菜单启动，也可选择创建桌面快捷方式。"
+            };
+            for (int index = 0; index < 3; ++index) {
+                const int top = 294 + index * 47;
+                RECT marker{scaleForDpi(72), scaleForDpi(top + 6), scaleForDpi(98), scaleForDpi(top + 32)};
+                drawRoundedRectangle(dc, marker, RGB(230, 243, 238), RGB(230, 243, 238), scaleForDpi(8));
+                wchar_t number[2] = { static_cast<wchar_t>(L'1' + index), L'\0' };
+                drawText(dc, number, marker, smallFont, COLOR_TEAL, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                RECT titleRow{scaleForDpi(112), scaleForDpi(top), scaleForDpi(270), scaleForDpi(top + 20)};
+                RECT detailRow{scaleForDpi(112), scaleForDpi(top + 19), client.right - scaleForDpi(72), scaleForDpi(top + 42)};
+                drawText(dc, guideTitles[index], titleRow, smallFont, COLOR_INK, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                drawText(dc, guideDetails[index], detailRow, smallFont, COLOR_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+            RECT permission{scaleForDpi(72), scaleForDpi(438), client.right - scaleForDpi(72), scaleForDpi(475)};
+            drawRoundedRectangle(dc, permission, RGB(239, 246, 243), RGB(239, 246, 243), scaleForDpi(8));
+            drawText(dc, L"安装需要管理员权限，用于写入默认目录和创建快捷方式。", permission, smallFont, COLOR_TEAL_DARK, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         } else {
-            RECT footnote{scaleForDpi(72), scaleForDpi(416), client.right - scaleForDpi(72), scaleForDpi(444)};
-            drawText(dc, installStatus.c_str(), footnote, bodyFont, COLOR_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            RECT section{scaleForDpi(72), scaleForDpi(216), scaleForDpi(400), scaleForDpi(246)};
+            drawText(dc, L"安装选项", section, buttonFont, COLOR_INK, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            RECT pathLabel{scaleForDpi(72), scaleForDpi(263), scaleForDpi(350), scaleForDpi(286)};
+            drawText(dc, L"安装位置", pathLabel, smallFont, COLOR_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+            if (installStarted || installSucceeded) {
+                RECT status{scaleForDpi(72), scaleForDpi(416), client.right - scaleForDpi(72), scaleForDpi(442)};
+                drawText(dc, installStatus.c_str(), status, bodyFont, installSucceeded ? COLOR_TEAL : COLOR_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                RECT track{scaleForDpi(72), scaleForDpi(454), client.right - scaleForDpi(72), scaleForDpi(462)};
+                drawRoundedRectangle(dc, track, RGB(232, 240, 237), RGB(232, 240, 237), scaleForDpi(8));
+                RECT progress = track;
+                progress.right = progress.left + (progress.right - progress.left) * displayedProgress / 100;
+                if (progress.right > progress.left) drawRoundedRectangle(dc, progress, COLOR_TEAL, COLOR_TEAL, scaleForDpi(8));
+            } else {
+                const std::wstring versionText = L"安装版本  v" + applicationVersion;
+                RECT version{scaleForDpi(72), scaleForDpi(409), client.right - scaleForDpi(72), scaleForDpi(431)};
+                RECT permission{scaleForDpi(72), scaleForDpi(432), client.right - scaleForDpi(72), scaleForDpi(454)};
+                RECT shortcut{scaleForDpi(72), scaleForDpi(455), client.right - scaleForDpi(72), scaleForDpi(478)};
+                drawText(dc, versionText.c_str(), version, smallFont, COLOR_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                drawText(dc, L"此安装程序需要管理员权限。", permission, smallFont, COLOR_TEAL_DARK, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                drawText(dc, errorMessage.empty() ? installStatus.c_str() : errorMessage.c_str(), shortcut, smallFont,
+                    errorMessage.empty() ? COLOR_MUTED : RGB(166, 55, 48), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
         }
 
         RECT footerLine{scaleForDpi(38), scaleForDpi(500), client.right - scaleForDpi(38), scaleForDpi(501)};
@@ -920,7 +1032,7 @@ int runInstaller(HINSTANCE instance) {
     windowClass.hIcon = applicationIcon ? applicationIcon : LoadIconW(nullptr, IDI_APPLICATION);
     windowClass.hIconSm = smallApplicationIcon ? smallApplicationIcon : windowClass.hIcon;
     if (!RegisterClassExW(&windowClass)) return 1;
-    windowHandle = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE, WINDOW_CLASS, L"安装 ClassBroom", WS_POPUP | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 860, 620, nullptr, nullptr, instance, nullptr);
+    windowHandle = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE, WINDOW_CLASS, L"安装 ClassBroom", WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 860, 620, nullptr, nullptr, instance, nullptr);
     if (!windowHandle) return 1;
     currentDpi = GetDpiForWindow(windowHandle);
     if (currentDpi == 0) currentDpi = 96;

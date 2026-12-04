@@ -21,7 +21,7 @@ ClassBroom 是贴在桌面顶端的一条 92px 横条：左边今天课程，右
 
 <div align="center">
 
-![alt text](image\README\main.png)
+![alt text](image/README/main.png)
 </div>
 
 ## 功能

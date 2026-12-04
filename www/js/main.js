@@ -144,7 +144,7 @@ const APP_CONFIG = {
     documentRoot: '/www/',
     excludeDrag: ["btn-refresh", "btn-settings"],
     elevatedFlag: '--neu-elevated',
-    releasesApi: 'https://api.github.com/repos/JunLoye/ClassBroom/releases?per_page=10',
+    releasesApi: 'https://classbroom-releases.loyejun.workers.dev/releases',
     releasesPage: 'https://github.com/JunLoye/ClassBroom/releases/latest',
     weatherProviders: {
         qweather: {
@@ -668,20 +668,17 @@ const TrayHost = {
 
     async resolveIcon() {
         try {
-            return await UI.getTrayIconPath('tray.png');
-        } catch (error) {
-            void Logger.warn('tray.png 不可用，回退 tray.ico', { module: 'tray', action: 'resolve-icon' }, error);
-        }
-        try {
-            return await UI.getTrayIconPath('tray.ico');
-        } catch (error) {
-            void Logger.warn('tray.ico 不可用，回退 app.ico', { module: 'tray', action: 'resolve-icon' }, error);
-        }
-        try {
             return await UI.getTrayIconPath('app.ico');
         } catch (error) {
-            void Logger.warn('托盘图标均不可用，使用默认图标', { module: 'tray', action: 'resolve-icon' }, error);
+            void Logger.warn('app.ico 不可用，回退 tray.png', { module: 'tray', action: 'resolve-icon' }, error);
         }
+
+        try {
+            return await UI.getTrayIconPath('tray.png');
+        } catch (error) {
+            void Logger.warn('tray.png 不可用，托盘图标均不可用', { module: 'tray', action: 'resolve-icon' }, error);
+        }
+
         return '';
     },
 
@@ -1550,15 +1547,19 @@ const Updater = {
     async fetchLatest() {
         try {
             const response = await fetch(APP_CONFIG.releasesApi, {
-                headers: { Accept: 'application/vnd.github+json' }
+                headers: { Accept: 'application/json' }
             });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            const releases = await response.json();
+            const payload = await response.json();
+            const releases = Array.isArray(payload) ? payload : payload?.releases;
             if (!Array.isArray(releases) || !releases.length) throw new Error('No releases');
-            const data = ReleaseSelector.pickLatestRelease(releases);
+            const latestVersion = Array.isArray(payload) ? '' : String(payload?.latest_version || '').trim();
+            const data = (latestVersion && releases.find((release) =>
+                !release?.draft && String(release?.tag_name || release?.name || '').trim() === latestVersion
+            )) || ReleaseSelector.pickLatestRelease(releases);
             if (!data) throw new Error('No published releases');
             return {
-                version: String(data.tag_name || data.name || '').trim(),
+                version: latestVersion || String(data.tag_name || data.name || '').trim(),
                 name: String(data.name || '').trim(),
                 notes: String(data.body || '').trim(),
                 url: String(data.html_url || APP_CONFIG.releasesPage),
@@ -1567,7 +1568,7 @@ const Updater = {
                 assets: Array.isArray(data.assets) ? data.assets : []
             };
         } catch (error) {
-            void Logger.warn('GitHub API 获取版本失败，回退网页解析', { module: 'update', action: 'fetch-api' }, error);
+            void Logger.warn('版本 API 获取失败，回退网页解析', { module: 'update', action: 'fetch-api' }, error);
             const response = await fetch(APP_CONFIG.releasesPage, { redirect: 'follow' });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const finalUrl = response.url || '';
@@ -5232,11 +5233,13 @@ const UI = {
                 void Logger.warn('保存前补存天气字段失败', { module: 'config', action: 'cache-before-save' }, error);
             }
         }
-        try {
-            await Startup.setEnabled(EditData.autoStart);
-        } catch (error) {
-            autoStartError = error;
-            void Logger.error('开机自启设置失败', { module: 'startup', action: 'save' }, error);
+        if (EditData.autoStart !== (AppData.autoStart === true)) {
+            try {
+                await Startup.setEnabled(EditData.autoStart);
+            } catch (error) {
+                autoStartError = error;
+                void Logger.error('开机自启设置失败', { module: 'startup', action: 'save' }, error);
+            }
         }
         await Logger.measure('设置保存', async () => {
             await Store.saveToRegistry(EditData);
@@ -5275,7 +5278,7 @@ const UI = {
         if (privateKeyInput) privateKeyInput.value = '';
         if (EditData.weather?.jwtConfig) EditData.weather.jwtConfig.privateKey = '';
         if (context.close !== false) {
-            await this.closeSettings();
+            await this.closeSettings({ save: false });
         } else {
             this.applyUiScale(AppData.uiScale);
             this.settingsSnapshot = this.getSettingsSnapshot();
