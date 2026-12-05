@@ -1,0 +1,10 @@
+{
+    "name": "classbroom-wiki",
+    "private": true,
+    "scripts": {
+      "docs:build": "vitepress build wiki"
+    },
+    "devDependencies": {
+      "vitepress": "^1.0.0"
+    }
+  }

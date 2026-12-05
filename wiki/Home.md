@@ -2,7 +2,7 @@
 
 ClassBroom 是贴在桌面顶端的一条轻量横条：左侧课程时间轴，右侧天气，底部一行可自定义信息。基于 [Neutralino.js](https://neutralino.js.org/) 构建，关闭窗口后收进系统托盘。
 
-![ClassBroom 主界面](../image/README/1793427994729.png)
+![ClassBroom 主界面](../image/README/main_3.png)
 
 ## 文档导航
 

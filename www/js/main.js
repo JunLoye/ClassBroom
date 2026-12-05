@@ -58,6 +58,12 @@ const AutoFillGuard = {
 };
 
 window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_' || e.key === '0')) {
+        e.preventDefault();
+        if (e.key === '0') void UI.resetUiScale();
+        else void UI.adjustUiScale(e.key === '-' || e.key === '_' ? -5 : 5);
+        return false;
+    }
     if (e.key === 'F5') {
         e.preventDefault();
         void UI.handleRefresh();
@@ -76,6 +82,12 @@ window.addEventListener('keydown', (e) => {
         return false;
     }
 }, true);
+
+window.addEventListener('wheel', (event) => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    void UI.adjustUiScale(event.deltaY < 0 ? 5 : -5);
+}, { capture: true, passive: false });
 
 const DEFAULT_MAIN_WINDOW_WIDTH = 560;
 const VIEW_INSET = 4;
@@ -106,6 +118,12 @@ const getWindowPixelRatio = () => {
 };
 
 const DEFAULT_MAIN_HEIGHT_PERCENT = 7;
+const DEFAULT_CLASS_PROGRESS_HEIGHT = 20;
+const normalizeClassProgressHeight = (value) => {
+    const height = Number(value);
+    if (!Number.isFinite(height)) return DEFAULT_CLASS_PROGRESS_HEIGHT;
+    return Math.max(12, Math.min(80, Math.round(height)));
+};
 let mainWindowHeightPercent = DEFAULT_MAIN_HEIGHT_PERCENT;
 const normalizeMainHeightPercent = (value) => {
     const percent = Number(value);
@@ -1537,12 +1555,35 @@ const Updater = {
         const sizeText = size ? `（${(size / 1024 / 1024).toFixed(1)} MB）` : '';
         this.setProgress(0, `正在下载 ClassBroom ${version} ${sizeText}`);
         try {
-            await Neutralino.filesystem.downloadFile(installer.browser_download_url, targetPath, {
-                progress: (e) => {
-                    const percent = e.detail?.total ? (e.detail.received / e.detail.total) * 100 : 0;
-                    this.setProgress(percent, `正在下载 ${installer.name} ${percent.toFixed(0)}%`);
+            const response = await fetch(installer.browser_download_url, { redirect: 'follow' });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+            let content = null;
+            const total = Number(response.headers.get('content-length')) || size;
+            if (response.body?.getReader) {
+                const reader = response.body.getReader();
+                const chunks = [];
+                let received = 0;
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    chunks.push(value);
+                    received += value.byteLength;
+                    const percent = total ? (received / total) * 100 : 0;
+                    this.setProgress(percent, `正在下载 ${installer.name}${total ? ` ${percent.toFixed(0)}%` : ''}`);
                 }
-            });
+                content = new Uint8Array(received);
+                let offset = 0;
+                for (const chunk of chunks) {
+                    content.set(chunk, offset);
+                    offset += chunk.byteLength;
+                }
+            } else {
+                content = new Uint8Array(await response.arrayBuffer());
+                this.setProgress(100, `正在下载 ${installer.name} 100%`);
+            }
+
+            await Neutralino.filesystem.writeBinaryFile(targetPath, content.buffer);
         } finally {
             this.setProgress(null);
         }
@@ -2404,7 +2445,14 @@ const UI = {
         btnOpenLog: document.getElementById('btn-open-log'),
         btnOpenLogFolder: document.getElementById('btn-open-log-folder'),
         inputExperimentalCourseAdjust: document.getElementById('input-experimental-course-adjust'),
+        inputExperimentalAutoClassMode: document.getElementById('input-experimental-auto-class-mode'),
+        inputExperimentalClassProgressHeight: document.getElementById('input-experimental-class-progress-height'),
+        experimentalClassProgressHeightLabel: document.getElementById('experimental-class-progress-height-label'),
         inputSettingsAlwaysOnTop: document.getElementById('input-settings-always-on-top'),
+        classProgressMode: document.getElementById('class-progress-mode'),
+        classProgressFill: document.getElementById('class-progress-fill'),
+        classProgressName: document.getElementById('class-progress-name'),
+        classProgressMeta: document.getElementById('class-progress-meta'),
         daySelector: document.getElementById('day-selector'),
         inputFullTempToggle: document.getElementById('input-full-temp-toggle'),
         btnCourseMore: document.getElementById('btn-course-more'),
@@ -2444,13 +2492,13 @@ const UI = {
 
         Dialog.bindKeys();
         this.mergeSettingsTabs();
+        this.initCustomSelects();
         CustomSelect.setOptions('select-log-level', [
             { value: 'DEBUG', label: 'DEBUG（调试）' },
             { value: 'INFO', label: 'INFO（详细）' },
             { value: 'WARN', label: 'WARN（警告）' },
             { value: 'ERROR', label: 'ERROR（仅错误）' }
         ]);
-        this.initCustomSelects();
         CustomDatePicker.initAll();
         CustomSelect.bindGlobal();
         this.bindMainDrag();
@@ -2593,6 +2641,17 @@ const UI = {
             }
             this.renderDaySelector();
             this.renderCourseList();
+            this.markSettingsDirty();
+        });
+        this.el.inputExperimentalAutoClassMode?.addEventListener('change', () => {
+            EditData.experimentalAutoClassMode = this.el.inputExperimentalAutoClassMode.checked;
+            this.markSettingsDirty();
+        });
+        this.el.inputExperimentalClassProgressHeight?.addEventListener('input', () => {
+            const height = normalizeClassProgressHeight(this.el.inputExperimentalClassProgressHeight.value);
+            EditData.experimentalClassProgressHeight = height;
+            this.el.experimentalClassProgressHeightLabel.textContent = `${height} px`;
+            document.documentElement.style.setProperty('--class-progress-height', `${height}px`);
             this.markSettingsDirty();
         });
         this.el.inputSettingsAlwaysOnTop?.addEventListener('change', () => {
@@ -2818,6 +2877,116 @@ const UI = {
         return { current: currentCourse, next: nextCourse };
     },
 
+    classProgressModeActive: false,
+    classProgressAnimationKey: '',
+    getCurrentClassState(now = new Date()) {
+        const courses = Schedule.resolveCourses(now, AppData).courses;
+        for (const course of courses) {
+            if (!course?.start || !course?.end) continue;
+            const [startHour, startMinute] = course.start.split(':').map(Number);
+            const [endHour, endMinute] = course.end.split(':').map(Number);
+            if (!Number.isFinite(startHour) || !Number.isFinite(startMinute) || !Number.isFinite(endHour) || !Number.isFinite(endMinute)) continue;
+            const start = new Date(now);
+            start.setHours(startHour, startMinute, 0, 0);
+            const end = new Date(now);
+            end.setHours(endHour, endMinute, 0, 0);
+            if (end <= start) end.setDate(end.getDate() + 1);
+            if (now >= start && now < end) {
+                const total = end.getTime() - start.getTime();
+                const elapsed = now.getTime() - start.getTime();
+                return {
+                    course,
+                    start,
+                    end,
+                    progress: total > 0 ? Math.max(0, Math.min(1, elapsed / total)) : 0,
+                    remaining: Math.max(0, end.getTime() - now.getTime())
+                };
+            }
+        }
+        return null;
+    },
+    formatDuration(milliseconds) {
+        const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+        const hours = Math.floor(totalSeconds / 3600);
+        const minutes = Math.floor((totalSeconds % 3600) / 60);
+        const seconds = totalSeconds % 60;
+        return hours > 0
+            ? `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+            : `${minutes}:${String(seconds).padStart(2, '0')}`;
+    },
+    syncClassProgressMode(now = new Date()) {
+        const settingsOpen = this.el.viewMain?.classList.contains('settings-open') === true;
+        const enabled = AppData.experimentalAutoClassMode === true;
+        const state = !settingsOpen && enabled && WINDOW_MODE === 'main' ? this.getCurrentClassState(now) : null;
+        if (!state) {
+            if (this.classProgressModeActive) void this.exitClassProgressMode();
+            return;
+        }
+
+        if (this.el.classProgressMode) this.el.classProgressMode.hidden = false;
+        if (this.el.classProgressFill) this.el.classProgressFill.style.width = `${(state.progress * 100).toFixed(2)}%`;
+        if (this.el.classProgressName) this.el.classProgressName.textContent = String(state.course.name || state.course.course || '课程');
+        if (this.el.classProgressMeta) {
+            const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+            this.el.classProgressMeta.textContent = `${currentTime} / 剩余 ${this.formatDuration(state.remaining)} / ${Math.round(state.progress * 100)}%`;
+        }
+        if (!this.classProgressModeActive) {
+            const startKey = `${Schedule.getDateKey(now)}:${state.course.start}-${state.course.end}:${String(state.course.name || state.course.course || '')}`;
+            const elapsedSinceStart = now.getTime() - state.start.getTime();
+            const shouldAnimate = elapsedSinceStart >= 0 && elapsedSinceStart < 12000;
+            void this.enterClassProgressMode(shouldAnimate, startKey);
+        }
+    },
+    async enterClassProgressMode(shouldAnimate = false, startKey = '') {
+        if (this.classProgressModeActive) return;
+        this.classProgressModeActive = true;
+        this.el.viewMain?.classList.add('class-progress-mode-active');
+        try {
+            const currentSize = await this.getCurrentSize();
+            const ratio = getWindowPixelRatio();
+            const width = currentSize?.width || this.appliedMainWidth || APP_CONFIG.windowSize.width;
+            const progressHeight = normalizeClassProgressHeight(AppData.experimentalClassProgressHeight);
+            document.documentElement.style.setProperty('--class-progress-height', `${progressHeight}px`);
+
+            if (shouldAnimate && startKey && this.classProgressAnimationKey !== startKey) {
+                this.classProgressAnimationKey = startKey;
+                const screen = getScreenCssSize();
+                const fullHeight = Math.max(progressHeight, Math.round(screen.availHeight));
+                this.el.viewMain?.classList.add('class-progress-start-animation');
+                await Neutralino.window.setSize({ width: Math.round(width * ratio), height: Math.round(fullHeight * ratio) });
+                const position = await Neutralino.window.getPosition();
+                await Neutralino.window.move(position.x ?? 0, 0);
+                this.syncScaledViewBounds();
+                await new Promise((resolve) => setTimeout(resolve, 1800));
+                this.el.viewMain?.classList.remove('class-progress-start-animation');
+            }
+
+            await Neutralino.window.setSize({ width: Math.round(width * ratio), height: Math.round(progressHeight * ratio) });
+            const position = await Neutralino.window.getPosition();
+            await Neutralino.window.move(position.x ?? 0, 0);
+            this.syncScaledViewBounds();
+        } catch (error) {
+            void Logger.warn('自动上课模式窗口切换失败', { module: 'course', action: 'class-progress-enter' }, error);
+        }
+    },
+    async exitClassProgressMode() {
+        if (!this.classProgressModeActive) {
+            if (this.el.classProgressMode) this.el.classProgressMode.hidden = true;
+            this.el.viewMain?.classList.remove('class-progress-mode-active');
+            return;
+        }
+        this.classProgressModeActive = false;
+        this.classProgressAnimationKey = '';
+        if (this.el.classProgressMode) this.el.classProgressMode.hidden = true;
+        this.el.viewMain?.classList.remove('class-progress-mode-active', 'class-progress-start-animation');
+        if (this.el.viewMain?.classList.contains('settings-open')) return;
+        try {
+            await this.positionWindow({ width: APP_CONFIG.windowSize.width, height: APP_CONFIG.windowSize.height }, APP_CONFIG.topOffset);
+        } catch (error) {
+            void Logger.warn('自动上课模式恢复窗口失败', { module: 'course', action: 'class-progress-exit' }, error);
+        }
+    },
+
     renderCustomBottomInfo() {
         if (!this.el.customBottomText) return;
         const displayConfig = this.getEffectiveDisplayConfig();
@@ -2888,6 +3057,7 @@ const UI = {
         const now = new Date();
         this.renderClock(now);
         this.renderCustomBottomInfo();
+        this.syncClassProgressMode(now);
 
         const delay = 1000 - now.getMilliseconds() + 5;
         clearTimeout(this.timeTimer);
@@ -3022,6 +3192,37 @@ const UI = {
         this.syncScaledViewBounds(scale);
     },
 
+    async adjustUiScale(delta) {
+        const settingsOpen = this.el.viewMain?.classList.contains('settings-open') === true;
+        const current = settingsOpen
+            ? DisplaySettings.normalizeUiScale(EditData?.uiScale ?? AppData.uiScale)
+            : DisplaySettings.normalizeUiScale(AppData.uiScale);
+        const next = DisplaySettings.normalizeUiScale(current + delta);
+        if (next === current) return;
+        if (settingsOpen && typeof EditData === 'object') {
+            EditData.uiScale = next;
+            if (this.el.inputUiScale) {
+                this.el.inputUiScale.value = String(next);
+                this.syncUiScaleLabel();
+            }
+            this.markSettingsDirty();
+        } else {
+            AppData.uiScale = next;
+            try { await Store.saveToRegistry(AppData); } catch (error) { }
+        }
+        this.applyUiScale(next);
+        this.appliedMainWidth = null;
+        this.scheduleFitWindow(120);
+    },
+
+    async resetUiScale() {
+        const settingsOpen = this.el.viewMain?.classList.contains('settings-open') === true;
+        const current = settingsOpen
+            ? DisplaySettings.normalizeUiScale(EditData?.uiScale ?? AppData.uiScale)
+            : DisplaySettings.normalizeUiScale(AppData.uiScale);
+        await this.adjustUiScale(100 - current);
+    },
+
     applyWindowOpacity(value = AppData.windowOpacity) {
         const opacity = normalizeWindowOpacity(value) / 100;
         document.documentElement.style.setProperty('--window-opacity', String(opacity));
@@ -3042,36 +3243,37 @@ const UI = {
 
     syncScaledViewBounds(scale = Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1) {
         const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
-        const inset = `${VIEW_INSET / safeScale}px`;
+        const inset = VIEW_INSET / safeScale;
+        const viewportWidth = Math.max(1, Number(window.innerWidth) || 1);
+        const viewportHeight = Math.max(1, Number(window.innerHeight) || 1);
         if (this.el.viewMain) {
             const settingsOpen = this.el.viewMain.classList.contains('settings-open');
             const targetWidth = Number(this.appliedMainWidth) || Number(APP_CONFIG.windowSize.width) || 0;
-            const contentWidth = targetWidth > 0 ? Math.max(0, (targetWidth - VIEW_INSET * 2) / safeScale) : 0;
-            this.el.viewMain.style.left = inset;
+            const mainHeight = Number(APP_CONFIG.windowSize.height) || 65;
+            this.el.viewMain.style.left = `${inset}px`;
             this.el.viewMain.style.top = '0px';
             this.el.viewMain.style.bottom = '0px';
-            this.el.viewMain.style.height = 'auto';
+            this.el.viewMain.style.setProperty('--main-bar-height', `${mainHeight}px`);
+            document.documentElement.style.setProperty('--control-button-size', `${(mainHeight * 0.95).toFixed(2)}px`);
             if (settingsOpen) {
-                this.el.viewMain.style.right = inset;
-                this.el.viewMain.style.width = 'auto';
+                this.el.viewMain.style.right = `${inset}px`;
+                this.el.viewMain.style.width = `${Math.max(1, (viewportWidth - inset * 2) / safeScale)}px`;
+                this.el.viewMain.style.height = `${Math.max(1, (viewportHeight - inset * 2) / safeScale)}px`;
             } else {
+                const contentWidth = targetWidth > 0 ? Math.max(1, (targetWidth - VIEW_INSET * 2) / safeScale) : 0;
                 this.el.viewMain.style.right = 'auto';
                 this.el.viewMain.style.width = contentWidth > 0 ? `${contentWidth}px` : 'auto';
+                this.el.viewMain.style.height = `${Math.max(1, mainHeight / safeScale)}px`;
             }
         }
         const settingsInline = this.el.viewSettings && this.el.viewSettings.classList.contains('settings-embedded');
-        if (this.el.viewMain) {
-            const mainHeight = Number(APP_CONFIG.windowSize.height) || 65;
-            this.el.viewMain.style.setProperty('--main-bar-height', `${mainHeight}px`);
-            document.documentElement.style.setProperty('--control-button-size', `${(mainHeight * 0.95).toFixed(2)}px`);
-        }
         if (this.el.viewSettings && !settingsInline) {
-            this.el.viewSettings.style.left = inset;
-            this.el.viewSettings.style.top = inset;
-            this.el.viewSettings.style.right = inset;
-            this.el.viewSettings.style.bottom = inset;
-            this.el.viewSettings.style.width = 'auto';
-            this.el.viewSettings.style.height = 'auto';
+            this.el.viewSettings.style.left = `${inset}px`;
+            this.el.viewSettings.style.top = `${inset}px`;
+            this.el.viewSettings.style.right = 'auto';
+            this.el.viewSettings.style.bottom = 'auto';
+            this.el.viewSettings.style.width = `${Math.max(1, (viewportWidth - inset * 2) / safeScale)}px`;
+            this.el.viewSettings.style.height = `${Math.max(1, (viewportHeight - inset * 2) / safeScale)}px`;
         }
     },
 
@@ -3481,6 +3683,7 @@ const UI = {
 
     async fitWindowToContent() {
         if (WINDOW_MODE !== 'main') return;
+        if (this.classProgressModeActive) return;
         if (this.el.viewMain.classList.contains('settings-open')) {
             await this.applyContentWidth();
             return;
@@ -4613,6 +4816,8 @@ const UI = {
             launchTime: /^([01]\d|2[0-3]):([0-5]\d)$/.test(clone.launchTime || '') ? clone.launchTime : '08:00',
             logLevel: ['DEBUG', 'INFO', 'WARN', 'ERROR'].includes(clone.logLevel) ? clone.logLevel : 'WARN',
             experimentalCourseAdjust: clone.experimentalCourseAdjust === true,
+            experimentalAutoClassMode: clone.experimentalAutoClassMode === true,
+            experimentalClassProgressHeight: normalizeClassProgressHeight(clone.experimentalClassProgressHeight),
             autoStart: clone.autoStart === true,
             subjects: Array.isArray(clone.subjects) ? clone.subjects : [],
             courses: clone.courses || {},
@@ -4638,7 +4843,7 @@ const UI = {
             'showClockSeconds', 'alwaysOnTop', 'windowOpacity',
             'showNetwork', 'showVolume',
             'lastUpdateCheckAt', 'latestKnownVersion',
-            'onboardingCompleted', 'onboardingCompletedAt', 'launchEnabled', 'launchTime', 'logLevel', 'experimentalCourseAdjust', 'settingsAlwaysOnTop']);
+            'onboardingCompleted', 'onboardingCompletedAt', 'launchEnabled', 'launchTime', 'logLevel', 'experimentalCourseAdjust', 'experimentalAutoClassMode', 'experimentalClassProgressHeight', 'settingsAlwaysOnTop']);
         Object.keys(clone).forEach((key) => {
             if (!known.has(key)) payload[key] = clone[key];
         });
@@ -4717,6 +4922,8 @@ const UI = {
         if (!EditData.courseOverrides || typeof EditData.courseOverrides !== 'object' || Array.isArray(EditData.courseOverrides)) EditData.courseOverrides = {};
         if (typeof EditData.logLevel !== 'string') EditData.logLevel = 'WARN';
         if (typeof EditData.experimentalCourseAdjust !== 'boolean') EditData.experimentalCourseAdjust = false;
+        if (typeof EditData.experimentalAutoClassMode !== 'boolean') EditData.experimentalAutoClassMode = false;
+        EditData.experimentalClassProgressHeight = normalizeClassProgressHeight(EditData.experimentalClassProgressHeight);
         if (typeof EditData.settingsAlwaysOnTop !== 'boolean') EditData.settingsAlwaysOnTop = false;
         Logger.setMinLevel(EditData.logLevel);
         if (typeof EditData.experimentalCourseAdjust !== 'boolean') EditData.experimentalCourseAdjust = false;
@@ -4782,6 +4989,15 @@ const UI = {
         }
         if (this.el.inputExperimentalCourseAdjust) {
             this.el.inputExperimentalCourseAdjust.checked = EditData.experimentalCourseAdjust === true;
+        }
+        if (this.el.inputExperimentalAutoClassMode) {
+            this.el.inputExperimentalAutoClassMode.checked = EditData.experimentalAutoClassMode === true;
+        }
+        if (this.el.inputExperimentalClassProgressHeight) {
+            const height = normalizeClassProgressHeight(EditData.experimentalClassProgressHeight);
+            this.el.inputExperimentalClassProgressHeight.value = String(height);
+            this.el.experimentalClassProgressHeightLabel.textContent = `${height} px`;
+            document.documentElement.style.setProperty('--class-progress-height', `${height}px`);
         }
         if (this.el.inputSettingsAlwaysOnTop) {
             this.el.inputSettingsAlwaysOnTop.checked = EditData.settingsAlwaysOnTop === true;
@@ -5417,6 +5633,8 @@ const UI = {
         EditData.weatherRefreshMinutes = weatherRefreshMinutes;
         EditData.logLevel = ['DEBUG', 'INFO', 'WARN', 'ERROR'].includes(this.el.inputLogLevel?.value) ? this.el.inputLogLevel.value : 'WARN';
         EditData.experimentalCourseAdjust = this.el.inputExperimentalCourseAdjust?.checked === true;
+        EditData.experimentalAutoClassMode = this.el.inputExperimentalAutoClassMode?.checked === true;
+        EditData.experimentalClassProgressHeight = normalizeClassProgressHeight(this.el.inputExperimentalClassProgressHeight?.value);
         EditData.settingsAlwaysOnTop = this.el.inputSettingsAlwaysOnTop?.checked === true;
         Logger.setMinLevel(EditData.logLevel);
         EditData.autoStart = this.el.inputAutoStart.checked;
@@ -6193,7 +6411,6 @@ const UI = {
         return tag;
     },
 
-    // 调课卡片上并排显示的原课程（删除线）
     createReplacedCourseLabel(course) {
         if (!course) return null;
         const label = document.createElement('span');
@@ -6765,6 +6982,9 @@ const App = {
             await Store.init();
             Logger.setMinLevel(['DEBUG', 'INFO', 'WARN', 'ERROR'].includes(AppData.logLevel) ? AppData.logLevel : 'WARN');
             if (typeof AppData.experimentalCourseAdjust !== 'boolean') AppData.experimentalCourseAdjust = false;
+            if (typeof AppData.experimentalAutoClassMode !== 'boolean') AppData.experimentalAutoClassMode = false;
+            AppData.experimentalClassProgressHeight = normalizeClassProgressHeight(AppData.experimentalClassProgressHeight);
+            document.documentElement.style.setProperty('--class-progress-height', `${AppData.experimentalClassProgressHeight}px`);
             this.configSignature = await this.getConfigSignature();
             await this.bindChildWindowEvents();
             mainWindowHeightPercent = normalizeMainHeightPercent(AppData.mainHeightPercent);

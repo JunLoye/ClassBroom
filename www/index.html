@@ -515,6 +515,78 @@
   .settings-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: nowrap; flex-shrink: 0; }
 
   
+  #view-main.class-progress-mode-active,
+  #view-main.class-progress-mode-active #main-view {
+    height: var(--class-progress-height, 20px) !important;
+    min-height: var(--class-progress-height, 20px) !important;
+    max-height: var(--class-progress-height, 20px) !important;
+    overflow: hidden !important;
+  }
+  #view-main.class-progress-mode-active #main-view > :not(.class-progress-mode) {
+    display: none !important;
+  }
+  .class-progress-mode {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: var(--class-progress-height, 20px);
+    border: 1px solid color-mix(in srgb, var(--accent-cyan) 55%, var(--border-light));
+    border-radius: calc(var(--class-progress-height, 20px) / 2);
+    background: color-mix(in srgb, var(--bg-card) 82%, var(--accent-cyan));
+    overflow: hidden;
+  }
+  .class-progress-mode[hidden] { display: none !important; }
+  .class-progress-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 0;
+    border-radius: calc(var(--class-progress-height, 20px) / 2);
+    background: var(--accent-cyan);
+  }
+  .class-progress-info {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 0 10px;
+    color: var(--text-main);
+    font-size: 13px;
+    font-weight: 900;
+    line-height: 1;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .class-progress-info span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .class-progress-info span:last-child { flex: 0 0 auto; }
+  #view-main.class-progress-mode-active.class-progress-start-animation,
+  #view-main.class-progress-mode-active.class-progress-start-animation #main-view {
+    height: 100vh !important;
+    min-height: 100vh !important;
+    max-height: 100vh !important;
+  }
+  #view-main.class-progress-mode-active.class-progress-start-animation .class-progress-mode {
+    height: 100vh;
+    border-radius: 0;
+    transform-origin: top center;
+    animation: class-start-sequence 1800ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  #view-main.class-progress-mode-active.class-progress-start-animation .class-progress-info {
+    gap: 18px;
+    font-size: 28px;
+  }
+  @keyframes class-start-sequence {
+    0% { transform: scaleY(0.08); opacity: 0.35; }
+    38% { transform: scaleY(1); opacity: 1; }
+    48% { opacity: 0.18; }
+    58% { opacity: 1; }
+    68% { opacity: 0.18; }
+    78% { opacity: 1; }
+    100% { transform: scaleY(1); opacity: 1; }
+  }
+
   .custom-select { position: relative; display: inline-block; min-width: 0; width: 100%; }
   .custom-select-trigger {
     width: 100%; height: var(--control-height); min-height: var(--control-height); padding: 0 32px 0 11px;
@@ -696,7 +768,6 @@
   }
   .switch-hint { color: var(--text-muted); font-size: calc(11px * var(--fs-scale)); font-weight: 500; line-height: 1.5; }
 
-  /* 标准滑动开关：左侧纯标签，右侧开关 */
   .switch-row .toggle-source { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; clip-path: inset(50%); }
   .toggle-switch {
     position: relative; flex: 0 0 auto; width: 40px; height: 22px; padding: 0;
@@ -1053,6 +1124,13 @@
 
   <div id="view-main">
     <div class="widget-content" id="main-view">
+      <div id="class-progress-mode" class="class-progress-mode" hidden>
+        <div class="class-progress-fill" id="class-progress-fill"></div>
+        <div class="class-progress-info">
+          <span id="class-progress-name">课程</span>
+          <span id="class-progress-meta">--:-- / 剩余 --:--</span>
+        </div>
+      </div>
       <div class="main-brand" id="main-brand">ClassBroom</div>
       <div class="widget-block timeline-container" id="timeline" data-block="timeline"></div>
       <div class="widget-block clock-container" id="clock-block" data-block="clock"></div>
@@ -1543,11 +1621,19 @@
         <section class="settings-section">
           <h3 class="settings-section-title">实验性选项</h3>
           <div class="settings-section-body">
-            <div class="settings-guide-tip experimental-warning"><strong>实验性功能：</strong>以下功能可能不稳定，仅用于测试或开发。使用后可能产生非预期结果，<b>甚至永久破坏软件功能</b>。</div>
+            <div class="settings-guide-tip experimental-warning"><strong>实验性功能：</strong>以下功能可能不稳定，仅用于测试或开发。使用后可能产生非预期结果，<b>甚至永久破坏软件功能</b></div>
+            <div class="switch-hint">缩放快捷键：Ctrl++ 放大、Ctrl+- 缩小、Ctrl+鼠标滚轮 调整缩放、Ctrl+0 重置缩放</div>
             <label class="switch-row" for="input-experimental-course-adjust"><input id="input-experimental-course-adjust" type="checkbox">开启调课</label>
-            <div class="switch-hint">开启后可使用全天临时课表、单节调课和调课标记；关闭后隐藏所有调课入口。</div>
+            <div class="switch-hint">开启后可使用全天临时课表、单节调课和调课标记；关闭后隐藏所有调课入口</div>
+            <label class="switch-row" for="input-experimental-auto-class-mode"><input id="input-experimental-auto-class-mode" type="checkbox">自动上课模式</label>
+            <div class="switch-hint">上课时主界面只显示课程进度条，下课后自动恢复</div>
+            <div class="form-group">
+              <label for="input-experimental-class-progress-height">进度条高度</label>
+              <input type="range" id="input-experimental-class-progress-height" min="12" max="80" step="1" value="20">
+              <div class="range-value" id="experimental-class-progress-height-label">20 px</div>
+            </div>
             <label class="switch-row" for="input-settings-always-on-top"><input id="input-settings-always-on-top" type="checkbox">设置界面始终置顶</label>
-            <div class="switch-hint">设置界面保持在其他窗口上方，不影响主界面置顶设置。</div>
+            <div class="switch-hint">设置界面保持在其他窗口上方，不影响主界面置顶设置</div>
           </div>
         </section>
       </div>
