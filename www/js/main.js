@@ -652,126 +652,9 @@ const Store = {
 
 const TrayHost = {
     bound: false,
-    applying: false,
-    pendingVisible: null,
-    pendingForce: false,
-    lastSignature: null,
-    menuItems: [
-        { id: 'refresh', text: '刷新' },
-        { id: 'settings', text: '设置' },
-        { id: '-', text: '-' },
-        { id: 'show', text: '显示主界面' },
-        { id: 'hide', text: '隐藏主界面' },
-        { id: '-', text: '-' },
-        { id: 'exit', text: '退出' }
-    ],
-
-    async resolveIcon() {
-        try {
-            return await UI.getTrayIconPath('app.ico');
-        } catch (error) {
-            void Logger.warn('app.ico 不可用，回退 tray.png', { module: 'tray', action: 'resolve-icon' }, error);
-        }
-
-        try {
-            return await UI.getTrayIconPath('tray.png');
-        } catch (error) {
-            void Logger.warn('tray.png 不可用，托盘图标均不可用', { module: 'tray', action: 'resolve-icon' }, error);
-        }
-
-        return '';
-    },
-
-    async buildImage() {
-        let icon = await this.resolveIcon();
-        if (icon) {
-            try {
-                const absolute = await Neutralino.filesystem.getAbsolutePath(icon);
-                if (absolute) icon = absolute;
-            } catch (error) { }
-        }
-        const menuItems = this.menuItems;
-        return { icon, menuItems };
-    },
-
-    async start() {
-        this.bindEvents();
-        this.bound = true;
-        await this.apply(UI.windowVisible === true, true);
-        return true;
-    },
-
-    bindEvents() {
-        if (this.eventsBound) return;
-        this.eventsBound = true;
-        Neutralino.events.on('trayMenuItemClicked', (event) => {
-            const id = event?.detail?.id;
-            if (id) void this.handleClick(id);
-        });
-    },
-
-    async apply(visible = UI.windowVisible === true, force = false) {
-        if (!this.bound) {
-            this.pendingVisible = visible;
-            this.pendingForce = this.pendingForce || force;
-            return;
-        }
-        this.pendingVisible = visible;
-        this.pendingForce = this.pendingForce || force;
-        if (this.applying) return;
-        this.applying = true;
-        try {
-            while (this.pendingVisible !== null) {
-                const targetVisible = this.pendingVisible;
-                const targetForce = this.pendingForce;
-                this.pendingVisible = null;
-                this.pendingForce = false;
-                const image = await this.buildImage();
-                const signature = JSON.stringify({
-                    icon: image.icon,
-                    visible: targetVisible
-                });
-                if (!targetForce && signature === this.lastSignature) continue;
-                try {
-                    await Neutralino.os.setTray(image);
-                    this.lastSignature = signature;
-                } catch (error) {
-                    this.lastSignature = null;
-                    void Logger.warn('设置托盘菜单失败', { module: 'tray', action: 'set' }, error);
-                }
-            }
-        } finally {
-            this.applying = false;
-        }
-    },
-
-    async handleClick(id) {
-        if (!id) return;
-        void Logger.info('收到托盘菜单操作', { module: 'tray', action: 'menu-action', context: { id } });
-        try {
-            if (id === 'show') await UI.showMainWindow();
-            else if (id === 'hide') UI.hideMainWindow('tray-menu');
-            else if (id === 'settings') {
-                await UI.showMainWindow();
-                await UI.openSettingsPanel('weather');
-            } else if (id === 'refresh') await UI.handleRefresh();
-            else if (id === 'exit') await App.shutdown('tray-menu');
-        } catch (error) {
-            void Logger.error('托盘菜单操作失败', { module: 'tray', action: 'menu-action', context: { id } }, error);
-        }
-    },
-
-    stop() {
-        try {
-            void Neutralino.os.setTray({ menuItems: [] });
-        } catch (error) { }
-        this.bound = false;
-        this.lastSignature = null;
-    },
-
-    scheduleUpdate(visible = UI.windowVisible === true, force = false) {
-        void this.apply(visible, force);
-    }
+    async start() { return false; },
+    stop() { this.bound = false; },
+    scheduleUpdate() { }
 };
 
 const Startup = {
@@ -1040,8 +923,7 @@ const API = {
     notConfigured() {
         return { weather: { temp: '--°', desc: '未配置', wind: '' }, warning: null };
     },
-    async fetchWeather() {
-        const config = Store.getWeatherConfig();
+    async fetchWeather(config = Store.getWeatherConfig()) {
         if (!config.location) return this.notConfigured();
         try {
             const provider = config.provider || 'qweather';
@@ -1542,6 +1424,42 @@ const Updater = {
             if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
         }
         return 0;
+    },
+
+    async fetchRecentReleases(limit = 3) {
+        const response = await fetch(APP_CONFIG.releasesApi, { headers: { Accept: 'application/json' } });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const payload = await response.json();
+        const releases = Array.isArray(payload) ? payload : payload?.releases;
+        if (!Array.isArray(releases)) throw new Error('No releases');
+        return releases
+            .filter((release) => !release?.draft)
+            .sort((a, b) => Date.parse(b.published_at || b.created_at || 0) - Date.parse(a.published_at || a.created_at || 0))
+            .slice(0, limit);
+    },
+
+    async renderRecentReleases() {
+        const container = UI.el.recentReleaseList;
+        if (!container) return;
+        try {
+            const releases = await this.fetchRecentReleases();
+            if (!releases.length) throw new Error('暂无发布记录');
+            container.innerHTML = releases.map((release) => {
+                const version = this.escapeHtml(String(release.tag_name || release.name || '未命名版本').trim());
+                const name = this.escapeHtml(String(release.name || '').trim());
+                const date = release.published_at ? new Date(release.published_at).toLocaleDateString('zh-CN') : '日期未知';
+                const url = this.escapeHtml(String(release.html_url || APP_CONFIG.releasesPage));
+                return `<div class="release-history-item" role="listitem"><div><b>${version}</b>${name && name !== release.tag_name ? `<span> · ${name}</span>` : ''}</div><div class="switch-hint"><time>${this.escapeHtml(date)}</time></div><a href="#" data-release-url="${url}" class="release-history-link">查看发布</a></div>`;
+            }).join('');
+            container.querySelectorAll('[data-release-url]').forEach((link) => {
+                link.addEventListener('click', (event) => {
+                    event.preventDefault();
+                    void Neutralino.os.open(link.dataset.releaseUrl);
+                });
+            });
+        } catch (error) {
+            container.innerHTML = `<div class="switch-hint is-error">${this.escapeHtml(error.message || '发布记录加载失败')}</div>`;
+        }
     },
 
     async fetchLatest() {
@@ -2381,6 +2299,8 @@ const UI = {
         inputIss: document.getElementById('input-iss'),
         inputPrivateKey: document.getElementById('input-private-key'),
         inputAutoStart: document.getElementById('input-autostart'),
+        inputLaunchEnabled: document.getElementById('input-launch-enabled'),
+        inputLaunchTime: document.getElementById('input-launch-time'),
         inputTheme: document.getElementById('input-theme'),
         inputWeatherRefreshMinutes: document.getElementById('input-weather-refresh-minutes'),
         customBottomText: document.getElementById('custom-bottom-info'),
@@ -2430,7 +2350,11 @@ const UI = {
         updateStatus: document.getElementById('about-update-status'),
         btnCheckUpdate: document.getElementById('btn-check-update'),
         btnOpenReleases: document.getElementById('btn-open-releases'),
+        btnTestWeather: document.getElementById('btn-test-weather'),
+        weatherTestStatus: document.getElementById('weather-test-status'),
+        recentReleaseList: document.getElementById('recent-release-list'),
         daySelector: document.getElementById('day-selector'),
+        inputFullTempToggle: document.getElementById('input-full-temp-toggle'),
         btnCourseMore: document.getElementById('btn-course-more'),
         courseMorePanel: document.getElementById('course-more-panel'),
 
@@ -2487,7 +2411,7 @@ const UI = {
             event.preventDefault();
             SystemMonitor.toggleMute();
         });
-        this.el.btnClose?.addEventListener('click', () => this.hideMainWindow('close-button'));
+        this.el.btnClose?.addEventListener('click', () => void App.shutdown('close-button'));
         this.el.btnSettings.addEventListener('click', () => this.openSettingsPanel());
         this.el.btnCloseSettings?.addEventListener('click', () => this.closeSettings());
         this.el.btnCourseMore?.addEventListener('click', () => this.toggleCourseMore());
@@ -2536,6 +2460,26 @@ const UI = {
             }
         });
         this.el.btnOpenReleases?.addEventListener('click', () => Updater.openReleasePage());
+        this.el.btnTestWeather?.addEventListener('click', async () => {
+            const button = this.el.btnTestWeather;
+            button.disabled = true;
+            this.el.weatherTestStatus.textContent = '正在测试天气服务…';
+            this.el.weatherTestStatus.className = 'update-status';
+            try {
+                if (!await this.collectSettingsForm()) return;
+                const result = await API.fetchWeather(EditData.weather);
+                if (result.weather.temp === 'ERR' || result.weather.desc === '未配置' || result.weather.desc === '天气获取失败') {
+                    throw new Error(result.weather.desc || '天气服务测试失败');
+                }
+                this.el.weatherTestStatus.textContent = `测试成功：${result.weather.desc}，${result.weather.temp}${result.weather.wind ? `，${result.weather.wind}` : ''}`;
+                this.el.weatherTestStatus.className = 'update-status is-latest';
+            } catch (error) {
+                this.el.weatherTestStatus.textContent = `测试失败：${error.message || '请检查配置和网络'}`;
+                this.el.weatherTestStatus.className = 'update-status is-error';
+            } finally {
+                button.disabled = false;
+            }
+        });
         window.addEventListener('dragenter', (event) => this.handleDragEnter(event));
         window.addEventListener('dragover', (event) => this.handleDragOver(event));
         window.addEventListener('dragleave', (event) => this.handleDragLeave(event));
@@ -2549,7 +2493,7 @@ const UI = {
                 void Logger.info('退出期间允许窗口关闭', { module: 'window', action: 'close-during-shutdown' });
                 return;
             }
-            this.hideMainWindow('window-close');
+            void App.shutdown('window-close');
         });
         
         document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -2571,6 +2515,13 @@ const UI = {
         this.el.btnBulkRename.addEventListener('click', () => this.bulkRenameCourses());
         this.el.cycleWeekCount.addEventListener('change', () => this.updateCourseRotationWeekCount());
         this.el.cycleStartDate.addEventListener('change', () => this.updateCourseRotationStartDate());
+        this.el.inputFullTempToggle?.addEventListener('change', (event) => {
+            event.stopPropagation();
+            if (this.el.inputFullTempToggle.checked) this.startFullDayTemporaryScheduleForDay(CurrentEditDay);
+            else this.deleteFullDayTemporaryScheduleForDay(CurrentEditDay);
+        });
+
+
         this.el.btnSettingsMore?.addEventListener('click', (event) => {
             event.stopPropagation();
             this.toggleSettingsMoreMenu();
@@ -4575,6 +4526,8 @@ const UI = {
             countdownName: clone.countdownName || '',
             countdownDate: clone.countdownDate || '',
             weatherRefreshMinutes: Number(clone.weatherRefreshMinutes) || 10,
+            launchEnabled: clone.launchEnabled === true,
+            launchTime: /^([01]\d|2[0-3]):([0-5]\d)$/.test(clone.launchTime || '') ? clone.launchTime : '08:00',
             autoStart: clone.autoStart === true,
             subjects: Array.isArray(clone.subjects) ? clone.subjects : [],
             courses: clone.courses || {},
@@ -4595,12 +4548,12 @@ const UI = {
         };
         const known = new Set(['version', 'exportedAt', 'theme', 'fontFamily', 'fontSizeScale', 'mainWindowWidth', 'uiScale', 'courseFont',
             'courseFontSize', 'customBottomText', 'bottomFontSize', 'bottomColor', 'countdownName', 'countdownDate',
-            'weatherRefreshMinutes', 'autoStart', 'subjects', 'courses', 'weather',
+            'weatherRefreshMinutes', 'launchEnabled', 'launchTime', 'autoStart', 'subjects', 'courses', 'weather',
             'bottomAlign', 'bottomOffset', 'showWeather', 'showTimeline', 'showClock', 'showCourseTime', 'showBottomText',
             'showClockSeconds', 'alwaysOnTop', 'windowOpacity',
             'showNetwork', 'showVolume',
             'lastUpdateCheckAt', 'latestKnownVersion',
-            'onboardingCompleted', 'onboardingCompletedAt']);
+            'onboardingCompleted', 'onboardingCompletedAt', 'launchEnabled', 'launchTime']);
         Object.keys(clone).forEach((key) => {
             if (!known.has(key)) payload[key] = clone[key];
         });
@@ -4677,6 +4630,10 @@ const UI = {
             EditData.courseRotation.startDate = Schedule.getDateKey(Schedule.getMonday(new Date()));
         }
         if (!EditData.courseOverrides || typeof EditData.courseOverrides !== 'object' || Array.isArray(EditData.courseOverrides)) EditData.courseOverrides = {};
+        Object.values(EditData.courseOverrides).forEach((override) => {
+            if (!override || typeof override !== 'object') return;
+            if (override.mode !== 'full' && override.mode !== 'single') override.mode = 'single';
+        });
         if (!Array.isArray(EditData.displayProfiles)) EditData.displayProfiles = [];
         this.blockOrderDraft = this.normalizeBlockOrder(EditData.blockOrder);
         EditData.blockOrder = this.blockOrderDraft.slice();
@@ -4689,11 +4646,13 @@ const UI = {
         CurrentEditWeek = 1;
         const todayOverrideDate = Schedule.getDateKey(new Date());
         const todayOverride = EditData.courseOverrides?.[todayOverrideDate];
-        const hasTodayOverride = Array.isArray(todayOverride?.courses)
-            && todayOverride.courses.some((course) => course?.overridden === true);
+        const hasTodayOverride = todayOverride?.mode === 'full'
+            || (Array.isArray(todayOverride?.courses)
+                && todayOverride.courses.some((course) => course?.overridden === true));
         CurrentOverrideDate = hasTodayOverride ? todayOverrideDate : '';
         this.el.cycleWeekCount.value = String(EditData.courseRotation.weeks.length + 1);
         this.el.cycleStartDate.value = EditData.courseRotation.startDate;
+
         if (hasTodayOverride) {
             const resolved = Schedule.resolveCourses(todayOverrideDate, EditData);
             CurrentEditDay = resolved.day;
@@ -4718,6 +4677,8 @@ const UI = {
         this.syncLocationPartsFromField();
         this.el.inputRealLocation.value = EditData.weather.realLocation || '';
         this.el.inputAutoStart.checked = EditData.autoStart === true;
+        if (this.el.inputLaunchEnabled) this.el.inputLaunchEnabled.checked = EditData.launchEnabled === true;
+        if (this.el.inputLaunchTime) this.el.inputLaunchTime.value = /^([01]\d|2[0-3]):([0-5]\d)$/.test(EditData.launchTime || '') ? EditData.launchTime : '08:00';
         this.el.inputTheme.value = EditData.theme || 'default';
         CustomSelect.setValue('select-theme', this.el.inputTheme.value);
         if (this.el.inputProfileBottomText) this.el.inputProfileBottomText.value = EditData.customBottomText || '';
@@ -5125,9 +5086,12 @@ const UI = {
             await WindowManager.closeSelf();
             return;
         }
-        if (save && this.hasPendingSettings()) {
-            await this.saveSettings({ close: false, keepOpen: true });
-            if (this.hasPendingSettings()) return;
+        const hasPending = save && this.hasPendingSettings();
+        if (hasPending && !await this.collectSettingsForm()) return;
+
+        if (hasPending) {
+            const overlay = document.getElementById('settings-save-overlay');
+            if (overlay) overlay.hidden = false;
         }
         this.unmountSettingsPanel();
         this.applyUiScale(AppData.uiScale);
@@ -5136,7 +5100,21 @@ const UI = {
         this.timelineFit = { mode: '', density: 0 };
         await this.animateWindowSize({ width: APP_CONFIG.windowSize.width, height: APP_CONFIG.windowSize.height }, APP_CONFIG.topOffset);
         if (!silent) this.scheduleFitWindow(200);
-        this.refreshMainView();
+
+        if (hasPending) {
+            void this.persistSettings({ trigger: 'save-button', close: false }).then((autoStartError) => {
+                if (autoStartError) void Dialog.alert(`其余配置已保存。\n${autoStartError.message || autoStartError}`, '开机自启设置失败', 'warning');
+            }).catch((error) => {
+                void Logger.error('设置保存失败', { module: 'config', action: 'save' }, error);
+                void Dialog.alert(`保存失败，请检查内容！\n${error.message}`, '保存失败', 'danger');
+            }).finally(() => {
+                const overlay = document.getElementById('settings-save-overlay');
+                if (overlay) overlay.hidden = true;
+                this.refreshMainView();
+            });
+        } else {
+            this.refreshMainView();
+        }
     },
 
     refreshMainView() {
@@ -5181,6 +5159,8 @@ const UI = {
         const values = fields.map((key) => this.el[key]?.value ?? '');
         values.push(this.el.inputWeatherProvider?.value || 'qweather');
         values.push(this.el.inputAutoStart?.checked === true);
+        values.push(this.el.inputLaunchEnabled?.checked === true);
+        values.push(this.el.inputLaunchTime?.value || '08:00');
         values.push(this.el.inputSnapToTop?.checked === true);
         values.push(this.el.inputAlwaysOnTop?.checked === true);
         values.push(this.getBottomAlign());
@@ -5244,6 +5224,7 @@ const UI = {
         await Logger.measure('设置保存', async () => {
             await Store.saveToRegistry(EditData);
             AppData = JSON.parse(JSON.stringify(EditData));
+            App.scheduleLaunchTime();
             mainWindowHeightPercent = normalizeMainHeightPercent(AppData.mainHeightPercent);
             APP_CONFIG.windowSize.height = computeMainWindowHeight();
             APP_CONFIG.windowSize.width = this.computeMainWindowWidth();
@@ -5314,6 +5295,13 @@ const UI = {
         }
         EditData.weatherRefreshMinutes = weatherRefreshMinutes;
         EditData.autoStart = this.el.inputAutoStart.checked;
+        EditData.launchEnabled = this.el.inputLaunchEnabled?.checked === true;
+        const launchTime = String(this.el.inputLaunchTime?.value || '').trim();
+        if (EditData.launchEnabled && !/^([01]\d|2[0-3]):([0-5]\d)$/.test(launchTime)) {
+            await Dialog.alert('请选择有效的开启时间', '参数无效', 'warning');
+            return false;
+        }
+        EditData.launchTime = launchTime || '08:00';
         EditData.theme = this.el.inputTheme.value;
         if (this.el.inputProfileBottomText) EditData.customBottomText = this.el.inputProfileBottomText.value;
         EditData.countdownName = this.el.inputCountdownName.value.trim();
@@ -5405,7 +5393,13 @@ const UI = {
     getEditCoursesForDay(day) {
         if (!day) return null;
         if (CurrentOverrideDate) {
-            return this.ensureCourseOverride().courses;
+            if (!EditData.courseOverrides[CurrentOverrideDate]) {
+                const resolved = Schedule.resolveCourses(CurrentOverrideDate, EditData);
+                CourseOverride.ensure(EditData.courseOverrides, CurrentOverrideDate, resolved, 'full');
+            }
+            const override = EditData.courseOverrides[CurrentOverrideDate];
+            if (!Array.isArray(override.courses)) override.courses = [];
+            return override.courses;
         }
         if (!EditData.courses) EditData.courses = {};
         let weekCourses = EditData.courses;
@@ -5433,35 +5427,90 @@ const UI = {
             button.addEventListener('click', () => {
                 CurrentEditWeek = week;
                 CurrentEditCourseIndex = null;
+                if (this.getSelectedCourseOverride()?.mode === 'full') {
+                    CurrentOverrideDate = '';
+                }
                 this.renderCourseCycleSelector();
+                this.renderDaySelector();
                 this.renderCourseList();
             });
             this.el.cycleWeekSelector.appendChild(button);
         }
-        this.el.cycleWeekSelector.hidden = CurrentOverrideDate ? true : weekCount <= 1;
+        this.el.cycleWeekSelector.hidden = weekCount <= 1;
     },
 
-    ensureCourseOverride() {
+    ensureCourseOverride(mode = 'single') {
         if (!CurrentOverrideDate) return null;
+        const existing = EditData.courseOverrides[CurrentOverrideDate];
+        if (existing?.mode === 'full') return existing;
         const resolved = Schedule.resolveCourses(CurrentOverrideDate, EditData);
-        return CourseOverride.ensure(EditData.courseOverrides, CurrentOverrideDate, resolved);
+        return CourseOverride.ensure(EditData.courseOverrides, CurrentOverrideDate, resolved, mode);
+    },
+
+    getSelectedEditDate(week = CurrentEditWeek) {
+        const dayKeys = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+        const dayIndex = dayKeys.indexOf(CurrentEditDay);
+        if (dayIndex < 0) return '';
+        const anchor = Schedule.getMonday(EditData.courseRotation?.startDate || new Date());
+        anchor.setDate(anchor.getDate() + ((week - 1) * 7) + dayIndex);
+        return Schedule.getDateKey(anchor);
+    },
+
+    startFullDayTemporarySchedule() {
+        const date = CurrentOverrideDate || this.getSelectedEditDate();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            void Dialog.alert('请先选择要调课的日期', '参数无效', 'warning');
+            return;
+        }
+        const regular = Schedule.resolveCourses(date, { ...EditData, courseOverrides: {} });
+        const override = CourseOverride.ensure(EditData.courseOverrides, date, regular, 'full');
+        override.mode = 'full';
+        override.courses = JSON.parse(JSON.stringify(regular.courses || []));
+        override.courses.forEach((course) => { delete course.overridden; });
+        CurrentOverrideDate = date;
+        CurrentEditDay = regular.day;
+        CurrentEditWeek = regular.week;
+        CurrentEditCourseIndex = null;
+        this.markSettingsDirty();
+        this.renderDaySelector();
+        this.renderCourseCycleSelector();
+        this.renderCourseList();
+    },
+
+    deleteFullDayTemporarySchedule() {
+        if (!CurrentOverrideDate) return;
+        const override = this.getSelectedCourseOverride();
+        if (override?.mode !== 'full') return;
+        const date = CurrentOverrideDate;
+        const resolved = Schedule.resolveCourses(date, { ...EditData, courseOverrides: {} });
+        CourseOverride.remove(EditData.courseOverrides, date);
+        CurrentOverrideDate = '';
+        CurrentEditDay = resolved.day;
+        CurrentEditWeek = resolved.week;
+        CurrentEditCourseIndex = null;
+        this.markSettingsDirty();
+        this.renderDaySelector();
+        this.renderCourseCycleSelector();
+        this.renderCourseList();
     },
 
     
     toggleCourseOverride(courseIndex, enabled) {
         if (enabled && !CurrentOverrideDate) {
-            const todayKey = Schedule.getDateKey(new Date());
-            CurrentOverrideDate = todayKey;
-            const resolved = Schedule.resolveCourses(todayKey, EditData);
+            const date = this.getSelectedEditDate();
+            if (!date) return;
+            CurrentOverrideDate = date;
+            const resolved = Schedule.resolveCourses(date, EditData);
             CurrentEditDay = resolved.day;
             CurrentEditWeek = resolved.week;
-            const overrideCourses = this.ensureCourseOverride().courses;
+            const overrideCourses = this.ensureCourseOverride('single').courses;
             courseIndex = Math.min(courseIndex, overrideCourses.length - 1);
             if (courseIndex < 0) {
                 CurrentOverrideDate = '';
                 return;
             }
         }
+        if (this.getSelectedCourseOverride()?.mode === 'full') return;
         const courses = this.getEditCoursesForDay(CurrentEditDay);
         if (!courses || !courses[courseIndex]) return;
         const course = courses[courseIndex];
@@ -5589,22 +5638,88 @@ const UI = {
 
     renderDaySelector() {
         this.el.daySelector.innerHTML = '';
-        this.el.daySelector.hidden = Boolean(CurrentOverrideDate);
-        this.el.cycleWeekSelector.hidden = Boolean(CurrentOverrideDate) || (EditData.courseRotation?.weeks?.length || 0) === 0;
+        this.el.daySelector.hidden = false;
         Object.keys(DAY_MAP).forEach(dayKey => {
-            const btn = document.createElement('button');
-            btn.className = `day-btn ${dayKey === CurrentEditDay ? 'active' : ''}`;
-            btn.textContent = DAY_MAP[dayKey];
-            btn.onclick = () => this.selectEditDay(dayKey);
-            this.el.daySelector.appendChild(btn);
+            const date = this.getSelectedEditDateForDay(dayKey);
+            const fullTemporary = EditData.courseOverrides?.[date]?.mode === 'full';
+            const isActiveTemporary = fullTemporary && dayKey === CurrentEditDay && this.getSelectedCourseOverride()?.mode === 'full';
+
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = `day-btn ${dayKey === CurrentEditDay ? 'active' : ''}`;
+            button.textContent = isActiveTemporary ? `${DAY_MAP[dayKey]} 临时` : DAY_MAP[dayKey];
+            if (isActiveTemporary) button.classList.add('temporary-active');
+            button.addEventListener('click', () => this.selectEditDay(dayKey));
+            this.el.daySelector.appendChild(button);
         });
+        this.syncFullDayTemporaryToggle();
+    },
+
+    getSelectedEditDateForDay(dayKey) {
+        const dayIndex = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].indexOf(dayKey);
+        if (dayIndex < 0) return '';
+        const anchor = Schedule.getMonday(EditData.courseRotation?.startDate || new Date());
+        anchor.setDate(anchor.getDate() + ((CurrentEditWeek - 1) * 7) + dayIndex);
+        return Schedule.getDateKey(anchor);
+    },
+
+    syncFullDayTemporaryToggle() {
+        if (!this.el.inputFullTempToggle) return;
+        const date = this.getSelectedEditDateForDay(CurrentEditDay);
+        this.el.inputFullTempToggle.checked = EditData.courseOverrides?.[date]?.mode === 'full'
+            && CurrentOverrideDate === date;
+        this.el.inputFullTempToggle.disabled = !date;
+    },
+
+    deleteFullDayTemporaryScheduleForDay(dayKey) {
+        const date = this.getSelectedEditDateForDay(dayKey);
+        if (!date) return;
+        if (EditData.courseOverrides?.[date]?.mode === 'full') {
+            delete EditData.courseOverrides[date];
+        }
+        CurrentOverrideDate = '';
+        this.markSettingsDirty();
+        this.renderDaySelector();
+        this.renderCourseCycleSelector();
+        this.renderCourseList();
+    },
+
+    startFullDayTemporaryScheduleForDay(dayKey) {
+        const date = this.getSelectedEditDateForDay(dayKey);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+        const regular = Schedule.resolveCourses(date, { ...EditData, courseOverrides: {} });
+        const existing = EditData.courseOverrides?.[date];
+        if (existing?.mode !== 'full') {
+            const override = CourseOverride.ensure(EditData.courseOverrides, date, regular, 'full');
+            override.mode = 'full';
+            override.courses = JSON.parse(JSON.stringify(regular.courses || []));
+            override.courses.forEach((course) => { delete course.overridden; });
+        }
+        CurrentOverrideDate = date;
+        CurrentEditDay = dayKey;
+        CurrentEditWeek = regular.week;
+        CurrentEditCourseIndex = null;
+        this.markSettingsDirty();
+        this.renderCourseCycleSelector();
+        this.renderDaySelector();
+        this.renderCourseList();
+        this.syncFullDayTemporaryToggle();
     },
 
     selectEditDay(dayKey) {
+        const date = this.getSelectedEditDateForDay(dayKey);
+        const override = EditData.courseOverrides?.[date];
+        if (override?.mode === 'full') {
+            CurrentOverrideDate = date;
+        } else {
+            CurrentOverrideDate = '';
+        }
         CurrentEditDay = dayKey;
         CurrentEditCourseIndex = null;
         this.renderDaySelector();
+        this.renderCourseCycleSelector();
         this.renderCourseList();
+        this.syncFullDayTemporaryToggle();
     },
 
     toggleCourseMore(force) {
@@ -5792,13 +5907,13 @@ const UI = {
         button.className = 'course-override-switch';
         button.setAttribute('role', 'switch');
         button.setAttribute('aria-checked', course.overridden === true ? 'true' : 'false');
-        button.setAttribute('aria-label', '临时');
+        button.setAttribute('aria-label', '调课');
         const track = document.createElement('span');
         track.className = 'course-override-switch-track';
         const knob = document.createElement('span');
         knob.className = 'course-override-switch-knob';
         track.appendChild(knob);
-        button.append(track, document.createTextNode('临时'));
+        button.append(track, document.createTextNode('调课'));
         button.addEventListener('click', (event) => {
             event.stopPropagation();
             if (button.disabled) return;
@@ -6017,7 +6132,11 @@ const UI = {
             ? ''
             : `${EditData.courseRotation.weeks.length + 1 === 2 ? (CurrentEditWeek === 1 ? 'A周' : 'B周') : `第${CurrentEditWeek}周`} · `;
         const dateLabel = CurrentOverrideDate ? `${CustomDatePicker.formatDate(CurrentOverrideDate)} · ` : '';
-        this.el.courseDaySummary.textContent = `${dateLabel}${weekLabel}${DAY_MAP[CurrentEditDay]} · ${courses?.length || 0} 节`;
+        const isFullTemporary = this.getSelectedCourseOverride()?.mode === 'full';
+        const dayLabel = isFullTemporary
+            ? `${DAY_MAP[CurrentEditDay]} 临时`
+            : `${weekLabel}${DAY_MAP[CurrentEditDay]}${CurrentOverrideDate ? ' 调课' : ''}`;
+        this.el.courseDaySummary.textContent = `${dateLabel}${dayLabel} · ${courses?.length || 0} 节`;
         if (courses && CurrentEditCourseIndex !== null && CurrentEditCourseIndex >= courses.length) CurrentEditCourseIndex = null;
         if (!courses?.length) {
             const emptyState = document.createElement('div');
@@ -6072,7 +6191,11 @@ const UI = {
             if (CurrentEditCourseIndex === index) {
                 const replaced = replacedMap.get(index);
                 const editForm = this.createCourseEditForm(course, index, replaced);
-                row.append(editForm, timePanel, this.createCourseOverrideToggle(course, index), btnDelete);
+                if (this.getSelectedCourseOverride()?.mode === 'full') {
+                    row.append(editForm, timePanel, btnDelete);
+                } else {
+                    row.append(editForm, timePanel, this.createCourseOverrideToggle(course, index), btnDelete);
+                }
                 if (isAdjusted) row.appendChild(this.createAdjustedTag());
                 this.el.courseList.appendChild(row);
                 return;
@@ -6438,12 +6561,46 @@ const App = {
             TrayHost.scheduleUpdate();
             this.refreshCourses();
             this.scheduleNextWeatherRefresh();
+            this.scheduleLaunchTime();
             await this.refreshWeather();
         } catch (error) {
             void Logger.warn('重新加载配置失败', { module: 'config', action: 'reload' }, error);
         } finally {
             this.reloadingConfig = false;
         }
+    },
+    launchTimer: null,
+    launchTimeReached() {
+        if (AppData.launchEnabled !== true) return true;
+        const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(AppData.launchTime || ''));
+        if (!match) return true;
+        const now = new Date();
+        return now.getHours() > Number(match[1]) ||
+            (now.getHours() === Number(match[1]) && now.getMinutes() >= Number(match[2]));
+    },
+    scheduleLaunchTime() {
+        clearTimeout(this.launchTimer);
+        if (AppData.launchEnabled !== true) {
+            UI.windowVisible = true;
+            return;
+        }
+        const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(AppData.launchTime || ''));
+        if (!match) return;
+        const now = new Date();
+        const target = new Date(now);
+        target.setHours(Number(match[1]), Number(match[2]), 0, 0);
+        if (target <= now) {
+            target.setDate(target.getDate() + 1);
+            UI.windowVisible = true;
+        } else {
+            UI.windowVisible = false;
+            try { void Neutralino.window.hide(); } catch (error) { }
+        }
+        this.launchTimer = setTimeout(() => {
+            UI.windowVisible = true;
+            void UI.showMainWindow();
+            this.scheduleLaunchTime();
+        }, Math.max(1, target.getTime() - now.getTime()));
     },
     async bindChildWindowEvents() {
         if (this.childEventsBound) return;
@@ -6480,8 +6637,10 @@ const App = {
             this.refreshCourses();
             UI.renderCustomBottomInfo();
             this.startRefreshTimers();
+            this.scheduleLaunchTime();
             this.revealMainWindow();
             void this.refreshWeather();
+            void Updater.renderRecentReleases();
             Updater.scheduleStartupCheck();
             if (AppData.onboardingCompleted !== true) {
                 await Onboarding.openWindow();
@@ -6493,6 +6652,11 @@ const App = {
 
     revealMainWindow() {
         UI.revealBootView();
+        if (!this.launchTimeReached()) {
+            UI.windowVisible = false;
+            try { void Neutralino.window.hide(); } catch (error) { }
+            return;
+        }
         if (UI.windowVisible) return;
         UI.windowVisible = true;
         try {
@@ -6544,6 +6708,7 @@ const App = {
             clearInterval(this.weatherRefreshTimer);
             clearTimeout(UI.fitWidthTimer);
             clearTimeout(UI.weatherRemeasureTimer);
+            clearTimeout(this.launchTimer);
             UI.windowTransitionToken += 1;
             await TrayHost.stop();
             await Logger.info('应用退出', { module: 'lifecycle', action: 'shutdown', context: { source } });

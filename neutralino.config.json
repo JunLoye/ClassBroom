@@ -17,7 +17,7 @@
     "os.execCommand",
     "os.getEnv",
     "os.open",
-    "os.setTray",
+
     "os.showOpenDialog",
     "os.showSaveDialog",
     "os.spawnProcess",
@@ -50,7 +50,7 @@
   "modes": {
     "window": {
       "title": "ClassBroom",
-      "icon": "www/tray.png",
+      "icon": "www/app.ico",
       "width": 1800,
       "height": 70,
       "minHeight": 70,

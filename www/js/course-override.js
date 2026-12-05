@@ -38,9 +38,13 @@ const CourseOverride = (() => {
         });
     }
 
-    function ensure(courseOverrides, date, resolved) {
-        if (courseOverrides[date]) return courseOverrides[date];
+    function ensure(courseOverrides, date, resolved, mode = 'single') {
+        if (courseOverrides[date]) {
+            if (courseOverrides[date].mode !== 'full') courseOverrides[date].mode = mode;
+            return courseOverrides[date];
+        }
         const override = {
+            mode,
             courses: JSON.parse(JSON.stringify(resolved?.courses || []))
         };
         courseOverrides[date] = override;

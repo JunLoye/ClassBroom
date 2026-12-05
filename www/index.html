@@ -215,6 +215,11 @@
   .update-status.is-error { color: var(--accent-red); }
   .update-actions { display: flex; gap: 8px; flex-shrink: 0; }
   .update-actions .btn { min-width: 92px; height: var(--control-height); font-size: calc(12px * var(--fs-scale)); }
+  #settings-save-overlay { position: fixed; inset: 0; z-index: 3000; display: flex; align-items: center; justify-content: center; background: rgba(248, 250, 252, 0.82); backdrop-filter: blur(2px); }
+  #settings-save-overlay[hidden] { display: none; }
+  .settings-save-dialog { display: flex; align-items: center; gap: 10px; color: var(--text-main); font-size: calc(13px * var(--fs-scale)); font-weight: 800; }
+  .settings-save-spinner { width: 18px; height: 18px; border: 2px solid var(--border-medium); border-top-color: var(--accent-cyan); border-radius: 50%; animation: settings-save-spin 700ms linear infinite; }
+  @keyframes settings-save-spin { to { transform: rotate(360deg); } }
   .update-dialog { display: flex; flex-direction: column; gap: 8px; }
   .update-meta-line { color: var(--text-sub); font-size: 12px; line-height: 1.7; }
   .update-meta-line b { color: var(--text-main); font-family: var(--font-mono); }
@@ -762,7 +767,9 @@
     .course-custom-input { min-width: 0; width: 0; }
   }
 
-  .course-header { display: flex; justify-content: flex-start; align-items: center; margin-bottom: 2px; gap: 8px; flex-wrap: wrap; }
+  .course-header { display: flex; justify-content: flex-start; align-items: center; margin-bottom: 2px; gap: 8px; flex-wrap: nowrap; }
+  .course-header .course-day-row { flex: 1 1 auto; min-width: 0; }
+  .course-header .course-week-pills { flex: 0 0 auto; }
   .course-tools-details { padding: 8px 10px; border: none; border-radius: 10px; background: color-mix(in srgb, var(--text-muted) 6%, transparent); }
   .course-tools-details > summary { color: var(--text-sub); font-size: calc(12px * var(--fs-scale)); font-weight: 700; cursor: pointer; }
   .course-schedule-tools { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
@@ -775,6 +782,9 @@
   .course-day-row { display: flex; align-items: center; gap: 8px; }
   .course-day-row .course-day-tabs { flex: 1 1 auto; min-width: 0; }
   .course-more-btn { flex: 0 0 auto; height: 34px; padding: 0 12px; font-size: calc(12px * var(--fs-scale)); font-weight: 700; }
+  .course-temp-toggle { display: inline-flex; align-items: center; gap: 6px; height: 34px; flex: 0 0 auto; color: var(--text-sub); font-size: calc(12px * var(--fs-scale)); font-weight: 800; cursor: pointer; }
+  .course-temp-toggle input { width: 34px; height: 18px; margin: 0; accent-color: var(--accent-orange); }
+  .day-btn.temporary-active { background: var(--accent-orange); color: #fff; }
   .course-more-panel { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
   .course-more-panel[hidden] { display: none !important; }
   .course-day-summary { color: var(--text-muted); font-size: calc(12px * var(--fs-scale)); font-weight: 700; white-space: nowrap; }
@@ -783,6 +793,13 @@
   .day-btn.active { background: var(--accent-cyan); color: #fff; }
   .course-week-pills .day-btn { background: color-mix(in srgb, var(--text-muted) 8%, transparent); font-weight: 700; }
   .course-week-pills .day-btn.active { background: color-mix(in srgb, var(--accent-cyan) 16%, transparent); color: var(--accent-cyan); }
+  .course-day-segment { display: inline-flex; align-items: stretch; height: 36px; border: 1px solid var(--border-light); border-radius: 8px; overflow: hidden; background: var(--bg-card); }
+  .course-day-segment-side { display: inline-flex; align-items: center; justify-content: center; min-width: 58px; padding: 0 10px; border: none; background: transparent; color: var(--text-sub); font-size: calc(13px * var(--fs-scale)); font-weight: 800; cursor: pointer; }
+  .course-day-segment-side.active.original { background: var(--accent-cyan); color: #fff; }
+  .course-day-segment-side.active.temporary { background: var(--accent-orange); color: #fff; }
+  .course-day-temporary-active { display: inline-flex; align-items: center; justify-content: center; height: 36px; min-width: 58px; padding: 0 10px; border: none; border-radius: 8px; background: var(--accent-orange); color: #fff; font-size: calc(13px * var(--fs-scale)); font-weight: 800; cursor: pointer; }
+  .course-day-separator { display: inline-flex; align-items: center; color: var(--text-muted); padding: 0 2px; font-size: calc(12px * var(--fs-scale)); font-weight: 800; }
+  .day-btn .temporary-day-tag { display: inline-block; margin-left: 5px; padding: 1px 5px; border-radius: 999px; background: var(--accent-orange); color: #fff; font-size: 0.78em; font-weight: 800; }
   .course-week-pills .day-btn[hidden],
   .course-week-pills[hidden] { display: none !important; }
   
@@ -1084,12 +1101,14 @@
     </div>
   </div>
 
+  <div id="settings-save-overlay" hidden><div class="settings-save-dialog"><span class="settings-save-spinner"></span><span>正在保存设置…</span></div></div>
   <div id="view-settings" class="hidden">
     <div id="settings-header" class="settings-header">
       <div class="settings-tabs">
         <button class="tab-btn active" data-target="main" type="button">主界面</button>
         <button class="tab-btn" data-target="weather" type="button">天气</button>
         <button class="tab-btn" data-target="courses" type="button">课表</button>
+        <button class="tab-btn" data-target="manage" type="button">管理</button>
         <button class="tab-btn" data-target="about" type="button">关于</button>
       </div>
       <div id="settings-actions" class="settings-actions">
@@ -1099,17 +1118,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
           </button>
           <div class="settings-more-menu" id="settings-more-menu" role="menu" hidden>
-            <label class="settings-more-item switch-row" role="menuitem">
-              <input id="input-autostart" type="checkbox">开机自启
-            </label>
-            <div class="settings-more-sep" aria-hidden="true"></div>
-            <button id="btn-download-course-template" class="settings-more-item" type="button" role="menuitem">下载 Excel 模板</button>
-            <button id="btn-import-courses" class="settings-more-item" type="button" role="menuitem">Excel 导入课程</button>
-            <button id="btn-export-courses" class="settings-more-item" type="button" role="menuitem">Excel 导出课程</button>
-            <div class="settings-more-sep" aria-hidden="true"></div>
             <button id="btn-restart-guide" class="settings-more-item" type="button" role="menuitem">使用引导</button>
-            <button id="btn-import-config" class="settings-more-item" type="button" role="menuitem">导入配置</button>
-            <button id="btn-export-config" class="settings-more-item" type="button" role="menuitem">导出配置</button>
           </div>
         </div>
       </div>
@@ -1141,6 +1150,18 @@
               <input type="range" id="input-window-opacity" min="50" max="100" step="5" value="100">
               <div class="range-value" id="window-opacity-label">100%</div>
               <div class="switch-hint">仅作用于主界面，设置页保持不透明</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h3 class="settings-section-title">启动时间</h3>
+          <div class="settings-section-body">
+            <label class="switch-row" for="input-launch-enabled"><input type="checkbox" id="input-launch-enabled">定时开启主窗口</label>
+            <div class="switch-hint">到达设定时间后自动显示主窗口</div>
+            <div class="form-group">
+              <label for="input-launch-time">开启时间</label>
+              <input type="time" id="input-launch-time" value="08:00">
             </div>
           </div>
         </section>
@@ -1225,6 +1246,10 @@
             </div>
             <input type="hidden" id="input-location">
             <div class="form-group"><label for="input-weather-refresh-minutes">自动刷新间隔（分钟）</label><input type="number" id="input-weather-refresh-minutes" autocomplete="off" min="1" max="1440" step="1" value="10"></div>
+            <div class="update-row">
+              <div class="update-status" id="weather-test-status" role="status">未测试</div>
+              <button id="btn-test-weather" class="btn btn-secondary" type="button">测试天气服务</button>
+            </div>
           </div>
         </section>
 
@@ -1264,10 +1289,11 @@
       <div class="tab-content" id="tab-courses">
         <div class="course-header">
           <div class="course-week-pills" id="cycle-week-selector" aria-label="选择轮换周"></div>
-        </div>
-        <div class="course-day-row">
-          <div class="day-selector course-day-tabs" id="day-selector"></div>
-          <button type="button" id="btn-course-more" class="btn btn-secondary course-more-btn" aria-expanded="false" aria-controls="course-more-panel">更多设置</button>
+          <div class="course-day-row">
+            <div class="day-selector course-day-tabs" id="day-selector"></div>
+            <label class="course-temp-toggle" for="input-full-temp-toggle"><input type="checkbox" id="input-full-temp-toggle"><span>临时课表</span></label>
+            <button type="button" id="btn-course-more" class="btn btn-secondary course-more-btn" aria-expanded="false" aria-controls="course-more-panel">更多设置</button>
+          </div>
         </div>
         <div class="course-more-panel" id="course-more-panel" hidden>
           <details class="course-tools-details" id="course-schedule-details">
@@ -1433,6 +1459,37 @@
         </section>
       </div>
 
+      <div class="tab-content" id="tab-manage">
+        <section class="settings-section">
+          <h3 class="settings-section-title">启动</h3>
+          <div class="settings-section-body">
+            <label class="switch-row" for="input-autostart"><input id="input-autostart" type="checkbox">开机自启</label>
+            <div class="switch-hint">登录 Windows 后自动启动 ClassBroom</div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h3 class="settings-section-title">课程数据</h3>
+          <div class="settings-section-body">
+            <div class="update-actions">
+              <button id="btn-download-course-template" class="btn btn-secondary" type="button">下载 Excel 模板</button>
+              <button id="btn-import-courses" class="btn btn-secondary" type="button">Excel 导入课程</button>
+              <button id="btn-export-courses" class="btn btn-secondary" type="button">Excel 导出课程</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h3 class="settings-section-title">应用配置</h3>
+          <div class="settings-section-body">
+            <div class="update-actions">
+              <button id="btn-import-config" class="btn btn-secondary" type="button">导入配置</button>
+              <button id="btn-export-config" class="btn btn-secondary" type="button">导出配置</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
       <div class="tab-content" id="tab-about">
         <section class="settings-section">
           <h3 class="settings-section-title">应用信息</h3>
@@ -1457,6 +1514,13 @@
                 <button id="btn-open-releases" class="btn btn-secondary" type="button">发布页</button>
               </div>
             </div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h3 class="settings-section-title">最近发布</h3>
+          <div class="settings-section-body">
+            <div id="recent-release-list" class="release-history-list" role="list"><div class="switch-hint">正在加载发布记录…</div></div>
           </div>
         </section>
       </div>
