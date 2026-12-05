@@ -141,11 +141,15 @@
   order: 4;
   flex: 0 0 var(--block-network);
   width: var(--block-network);
+  height: var(--block-network);
+  align-self: center;
 }
 .widget-block[data-block="volume"] {
   order: 5;
   flex: 0 0 var(--block-volume);
   width: var(--block-volume);
+  height: var(--block-volume);
+  align-self: center;
 }
 .widget-block[data-block="bottom"] {
   order: 6;
@@ -164,26 +168,29 @@
   align-items: center;
   justify-content: center;
   padding: 0;
-  color: var(--text-sub);
+  color: var(--text-muted);
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: 6px;
 }
 .sys-block .sys-icon {
-  width: 20px;
-  height: 20px;
+  width: 65%;
+  height: 65%;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--accent-cyan);
+  color: inherit;
 }
 .sys-block .sys-icon svg {
   width: 100%;
   height: 100%;
   display: block;
-  stroke-width: 2.6;
+  stroke-width: 2.2;
 }
 .sys-block.is-warning .sys-icon {
   color: var(--accent-orange);
@@ -194,14 +201,18 @@
 .sys-block-click {
   cursor: pointer;
 }
-.sys-block-click:hover .sys-icon,
-.sys-block-click:focus-visible .sys-icon {
-  color: var(--accent-blue);
+.sys-block-click:hover {
+  background: var(--bg-app);
+  border-color: var(--text-muted);
+  color: var(--text-main);
 }
 .sys-block-click:focus-visible {
   outline: none;
-  border-radius: 4px;
+  border-radius: 6px;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-cyan) 45%, transparent);
+}
+.sys-block-click:hover:not(.is-warning):not(.is-error) .sys-icon {
+  color: var(--text-main);
 }
 
 /* ---------- 区块开关 ---------- */

@@ -14,7 +14,11 @@ const DisplaySettings = (() => {
         return Math.max(MIN_UI_SCALE, Math.min(MAX_UI_SCALE, Math.round(scale)));
     }
 
-    return { normalizeWindowWidth, normalizeUiScale };
+    function areUiScaleShortcutsEnabled(config) {
+        return config?.uiScaleShortcuts !== false;
+    }
+
+    return { normalizeWindowWidth, normalizeUiScale, areUiScaleShortcutsEnabled };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = DisplaySettings;

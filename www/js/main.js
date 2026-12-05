@@ -3,6 +3,10 @@ window.addEventListener('contextmenu', e => e.preventDefault());
 
 const WINDOW_PARAMS = new URLSearchParams(window.location.search);
 const WINDOW_MODE = WINDOW_PARAMS.get('window') || 'main';
+const areUiScaleShortcutsEnabled = () => {
+    const settingsOpen = document.getElementById('view-main')?.classList.contains('settings-open') === true;
+    return DisplaySettings.areUiScaleShortcutsEnabled(settingsOpen ? EditData : AppData);
+};
 
 const AutoFillGuard = {
     skipTypes: /^(checkbox|radio|button|submit|reset|hidden|color|range|file)$/i,
@@ -58,7 +62,7 @@ const AutoFillGuard = {
 };
 
 window.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_' || e.key === '0')) {
+    if (areUiScaleShortcutsEnabled() && e.ctrlKey && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_' || e.key === '0')) {
         e.preventDefault();
         if (e.key === '0') void UI.resetUiScale();
         else void UI.adjustUiScale(e.key === '-' || e.key === '_' ? -5 : 5);
@@ -84,7 +88,7 @@ window.addEventListener('keydown', (e) => {
 }, true);
 
 window.addEventListener('wheel', (event) => {
-    if (!event.ctrlKey) return;
+    if (!event.ctrlKey || !areUiScaleShortcutsEnabled()) return;
     event.preventDefault();
     void UI.adjustUiScale(event.deltaY < 0 ? 5 : -5);
 }, { capture: true, passive: false });
@@ -110,6 +114,15 @@ const BLOCK_ORDER_LABELS = {
     volume: '音量',
     bottom: '底部信息',
     controls: '控制按钮'
+};
+const BLOCK_ORDER_TOGGLE_INPUTS = {
+    timeline: 'inputProfileShowTimeline',
+    clock: 'inputProfileShowClock',
+    date: 'inputProfileShowDate',
+    weather: 'inputProfileShowWeather',
+    network: 'inputProfileShowNetwork',
+    volume: 'inputProfileShowVolume',
+    bottom: 'inputProfileShowBottom'
 };
 
 const getWindowPixelRatio = () => {
@@ -1156,17 +1169,6 @@ const WindowManager = {
         if (WINDOW_MODE !== 'main') return;
         await UI.openSettingsPanel(tab);
     },
-
-    async openGuide({ returnTab = null } = {}) {
-        if (WINDOW_MODE !== 'main') return;
-        if (this.guideCreating) return;
-        this.guideCreating = true;
-        try {
-            await Onboarding.openWindow({ returnTab });
-        } finally {
-            this.guideCreating = false;
-        }
-    }
 };
 
 const ToggleSwitch = {
@@ -2362,7 +2364,6 @@ const UI = {
         btnCloseSettings: document.getElementById('btn-close-settings'),
         btnImportConfig: document.getElementById('btn-import-config'),
         btnExportConfig: document.getElementById('btn-export-config'),
-        btnRestartGuide: document.getElementById('btn-restart-guide'),
         dropOverlay: document.getElementById('config-drop-overlay'),
         inputApiHost: document.getElementById('input-api-host'),
         inputWeatherProvider: document.getElementById('input-weather-provider'),
@@ -2413,6 +2414,7 @@ const UI = {
         inputFontSizeScale: document.getElementById('input-font-size-scale'),
         fontSizeScaleLabel: document.getElementById('font-size-scale-label'),
         inputUiScale: document.getElementById('input-ui-scale'),
+        inputUiScaleShortcuts: document.getElementById('input-ui-scale-shortcuts'),
         uiScaleLabel: document.getElementById('ui-scale-label'),
         inputMainHeightPercent: document.getElementById('input-main-height-percent'),
         mainHeightPercentLabel: document.getElementById('main-height-percent-label'),
@@ -2438,6 +2440,7 @@ const UI = {
         updateStatus: document.getElementById('about-update-status'),
         btnCheckUpdate: document.getElementById('btn-check-update'),
         btnOpenReleases: document.getElementById('btn-open-releases'),
+        aboutWikiLink: document.getElementById('about-wiki-link'),
         btnTestWeather: document.getElementById('btn-test-weather'),
         weatherTestStatus: document.getElementById('weather-test-status'),
         recentReleaseList: document.getElementById('recent-release-list'),
@@ -2461,8 +2464,6 @@ const UI = {
         cycleWeekCount: document.getElementById('input-cycle-week-count'),
         cycleStartDate: document.getElementById('input-cycle-start-date'),
         cycleWeekSelector: document.getElementById('cycle-week-selector'),
-        btnSettingsMore: document.getElementById('btn-settings-more'),
-        settingsMoreMenu: document.getElementById('settings-more-menu'),
         courseDaySummary: document.getElementById('course-day-summary'),
         courseList: document.getElementById('course-list'),
         btnBulkMode: document.getElementById('btn-bulk-mode'),
@@ -2522,11 +2523,9 @@ const UI = {
         this.el.btnCloseSettings?.addEventListener('click', () => this.closeSettings());
         this.el.btnCourseMore?.addEventListener('click', () => this.toggleCourseMore());
         this.el.btnImportConfig.addEventListener('click', () => {
-            this.closeSettingsMoreMenu();
             this.importConfig();
         });
         this.el.btnExportConfig.addEventListener('click', () => {
-            this.closeSettingsMoreMenu();
             this.exportConfig();
         });
         this.el.inputWeatherProvider.addEventListener('change', () => this.switchWeatherProvider());
@@ -2566,6 +2565,15 @@ const UI = {
             }
         });
         this.el.btnOpenReleases?.addEventListener('click', () => Updater.openReleasePage());
+        this.el.aboutWikiLink?.addEventListener('click', async (event) => {
+            event.preventDefault();
+            try {
+                await Neutralino.os.open(this.el.aboutWikiLink.href);
+            } catch (error) {
+                void Logger.error('打开 Wiki 失败', { module: 'about', action: 'open-wiki' }, error);
+                await Dialog.alert(`无法打开浏览器，请手动访问：\n${this.el.aboutWikiLink.href}`, '打开失败', 'warning');
+            }
+        });
         this.el.btnOpenLog?.addEventListener('click', () => this.openDeveloperLog(false));
         this.el.btnOpenLogFolder?.addEventListener('click', () => this.openDeveloperLog(true));
         this.el.btnTestWeather?.addEventListener('click', async () => {
@@ -2609,10 +2617,6 @@ const UI = {
                 this.switchTab(e.currentTarget.dataset.target);
             });
         });
-        this.el.btnRestartGuide?.addEventListener('click', async () => {
-            this.closeSettingsMoreMenu();
-            await WindowManager.openGuide({ returnTab: 'about' });
-        });
 
         this.renderDaySelector();
         this.el.btnAddCourse.addEventListener('click', () => this.addCourseRow());
@@ -2647,6 +2651,10 @@ const UI = {
             EditData.experimentalAutoClassMode = this.el.inputExperimentalAutoClassMode.checked;
             this.markSettingsDirty();
         });
+        this.el.inputUiScaleShortcuts?.addEventListener('change', () => {
+            EditData.uiScaleShortcuts = this.el.inputUiScaleShortcuts.checked;
+            this.markSettingsDirty();
+        });
         this.el.inputExperimentalClassProgressHeight?.addEventListener('input', () => {
             const height = normalizeClassProgressHeight(this.el.inputExperimentalClassProgressHeight.value);
             EditData.experimentalClassProgressHeight = height;
@@ -2663,30 +2671,13 @@ const UI = {
         });
 
 
-        this.el.btnSettingsMore?.addEventListener('click', (event) => {
-            event.stopPropagation();
-            this.toggleSettingsMoreMenu();
-        });
-        document.addEventListener('click', (event) => {
-            const target = event.target;
-            if (!(target instanceof Element)) return;
-            if (!target.closest('#settings-more')) this.closeSettingsMoreMenu();
-        }, true);
-        window.addEventListener('resize', () => {
-            if (this.el.settingsMoreMenu && !this.el.settingsMoreMenu.hidden) {
-                this.positionFloatingPanel(this.el.settingsMoreMenu, this.el.btnSettingsMore);
-            }
-        });
         this.el.btnImportCourses.addEventListener('click', () => {
-            this.closeSettingsMoreMenu();
             this.importCoursesSpreadsheet();
         });
         this.el.btnDownloadCourseTemplate.addEventListener('click', () => {
-            this.closeSettingsMoreMenu();
             this.downloadCourseTemplate();
         });
         this.el.btnExportCourses.addEventListener('click', () => {
-            this.closeSettingsMoreMenu();
             this.exportCoursesSpreadsheet();
         });
         this.el.btnAddSubject.addEventListener('click', () => this.addSubject());
@@ -3385,9 +3376,16 @@ const UI = {
         order.forEach((key, index) => {
             const row = document.createElement('div');
             row.className = 'block-order-row';
-            const name = document.createElement('span');
-            name.className = 'block-order-name';
-            name.textContent = BLOCK_ORDER_LABELS[key] || key;
+            const toggleInput = this.el[BLOCK_ORDER_TOGGLE_INPUTS[key]];
+            const toggleLabel = toggleInput?.closest('.switch-row');
+            if (toggleLabel) {
+                row.append(toggleLabel);
+            } else {
+                const name = document.createElement('span');
+                name.className = 'block-order-name';
+                name.textContent = BLOCK_ORDER_LABELS[key] || key;
+                row.append(name);
+            }
             const actions = document.createElement('div');
             actions.className = 'block-order-actions';
             const up = document.createElement('button');
@@ -3405,7 +3403,7 @@ const UI = {
             down.disabled = index === order.length - 1;
             down.addEventListener('click', () => this.moveBlockOrder(index, 1));
             actions.append(up, down);
-            row.append(name, actions);
+            row.append(actions);
             list.appendChild(row);
         });
     },
@@ -3544,7 +3542,6 @@ const UI = {
         if (this.el.fontPreviewUiMeta) this.el.fontPreviewUiMeta.textContent = `${Math.round(scale * 100)}%`;
     },
 
-    /** 拖拽统一由 bindMainDrag / bindSettingsHeaderDrag 负责，避免原生拖拽区域拦截按钮和输入框点击 */
     async setWindowDragRegion() {
         await this.clearWindowDragRegion();
     },
@@ -3684,7 +3681,7 @@ const UI = {
     async fitWindowToContent() {
         if (WINDOW_MODE !== 'main') return;
         if (this.classProgressModeActive) return;
-        if (this.el.viewMain.classList.contains('settings-open')) {
+        if (this.settingsOpening || this.el.viewMain.classList.contains('settings-open')) {
             await this.applyContentWidth();
             return;
         }
@@ -3786,14 +3783,15 @@ const UI = {
         { key: 'clock', css: '--block-clock', fallback: 'auto' },
         { key: 'date', css: '--block-date', fallback: 'auto' },
         { key: 'weather', css: '--block-weather', fallback: 150 },
-        { key: 'network', css: '--block-network', fallback: 110 },
-        { key: 'volume', css: '--block-volume', fallback: 72 },
+        { key: 'network', css: '--control-button-size', fallback: 65 },
+        { key: 'volume', css: '--control-button-size', fallback: 65 },
         { key: 'bottom', css: '--block-bottom', fallback: 0 },
         { key: 'controls', css: '--block-controls', fallback: 84 }
     ],
 
     measureBlockWidths(extra = 0) {
         const scale = DisplaySettings.normalizeUiScale(AppData.uiScale) / 100;
+        const controlsWidth = this.measureControlsWidth();
         const widths = [];
         this.MAIN_BLOCKS.forEach(({ key, css, fallback }) => {
             if (key === 'weather' && AppData.showWeather === false) return;
@@ -3808,7 +3806,7 @@ const UI = {
             }
             if (key === 'bottom' && (!this.el.customBottomText?.textContent || !this.isBottomTextVisible())) return;
             if (key === 'controls') {
-                widths.push(this.measureControlsWidth());
+                widths.push(controlsWidth);
                 return;
             }
             if (key === 'clock') {
@@ -4584,10 +4582,27 @@ const UI = {
         const files = Array.from(event.dataTransfer?.files || []);
         if (!files.length) return;
         if (files.length !== 1) {
-            await this.showDialogWithRoom(() => Dialog.alert('一次只能拖入一个 JSON 配置文件', '导入失败', 'warning'));
+            await this.showDialogWithRoom(() => Dialog.alert('一次只能拖入一个文件', '导入失败', 'warning'));
             return;
         }
-        await this.loadDroppedConfig(files[0]);
+        const file = files[0];
+        const fileName = String(file.name || '').toLowerCase();
+        if (fileName.endsWith('.json')) {
+            await this.loadDroppedConfig(file);
+            return;
+        }
+        if (/\.(xlsx|xls|csv)$/.test(fileName)) {
+            if (!this.el.viewMain.classList.contains('settings-open')) {
+                await this.openSettingsPanel('courses');
+            }
+            if (!this.el.viewMain.classList.contains('settings-open')) {
+                await Dialog.alert('设置界面尚未就绪，请稍后重试导入课表', '导入失败', 'warning');
+                return;
+            }
+            await this.importCoursesSpreadsheet(file);
+            return;
+        }
+        await this.showDialogWithRoom(() => Dialog.alert('请拖入 JSON 配置或 Excel / CSV 课表文件', '导入失败', 'warning'));
     },
 
     async loadDroppedConfig(file) {
@@ -4666,19 +4681,28 @@ const UI = {
         }
     },
 
-    async importCoursesSpreadsheet() {
+    async importCoursesSpreadsheet(droppedFile = null) {
         try {
-            const paths = await Neutralino.os.showOpenDialog('导入 Excel 课表', {
-                multiSelections: false,
-                filters: [{ name: 'Excel / CSV 课表', extensions: ['xlsx', 'xls', 'csv'] }]
-            });
-            if (!paths?.length) return;
             if (typeof XLSX === 'undefined') throw new Error('Excel 组件尚未加载');
-            const filePath = paths[0];
-            const isCsv = /\.csv$/i.test(filePath);
-            const fileData = isCsv
-                ? await Neutralino.filesystem.readFile(filePath)
-                : await Neutralino.filesystem.readBinaryFile(filePath);
+            let fileName;
+            let fileData;
+            if (droppedFile) {
+                fileName = droppedFile.name || '';
+                const isCsv = /\.csv$/i.test(fileName);
+                fileData = isCsv ? await droppedFile.text() : await droppedFile.arrayBuffer();
+            } else {
+                const paths = await Neutralino.os.showOpenDialog('导入 Excel 课表', {
+                    multiSelections: false,
+                    filters: [{ name: 'Excel / CSV 课表', extensions: ['xlsx', 'xls', 'csv'] }]
+                });
+                if (!paths?.length) return;
+                fileName = paths[0];
+                const isCsv = /\.csv$/i.test(fileName);
+                fileData = isCsv
+                    ? await Neutralino.filesystem.readFile(fileName)
+                    : await Neutralino.filesystem.readBinaryFile(fileName);
+            }
+            const isCsv = /\.csv$/i.test(fileName);
             const workbook = XLSX.read(fileData, { type: isCsv ? 'string' : 'array', cellDates: false });
             const sheetName = workbook.SheetNames[0];
             if (!sheetName) throw new Error('工作簿中没有工作表');
@@ -4791,6 +4815,7 @@ const UI = {
                 clone.mainWindowWidth, DEFAULT_MAIN_WINDOW_WIDTH, APP_CONFIG.maxWindowWidth
             ),
             uiScale: DisplaySettings.normalizeUiScale(clone.uiScale),
+            uiScaleShortcuts: DisplaySettings.areUiScaleShortcutsEnabled(clone),
             courseFont: clone.courseFont || '',
             courseFontSize: Math.max(12, Math.min(32, Number(clone.courseFontSize) || 15)),
             customBottomText: clone.customBottomText || '',
@@ -4843,7 +4868,7 @@ const UI = {
             'showClockSeconds', 'alwaysOnTop', 'windowOpacity',
             'showNetwork', 'showVolume',
             'lastUpdateCheckAt', 'latestKnownVersion',
-            'onboardingCompleted', 'onboardingCompletedAt', 'launchEnabled', 'launchTime', 'logLevel', 'experimentalCourseAdjust', 'experimentalAutoClassMode', 'experimentalClassProgressHeight', 'settingsAlwaysOnTop']);
+            'onboardingCompleted', 'onboardingCompletedAt', 'launchEnabled', 'launchTime', 'logLevel', 'experimentalCourseAdjust', 'experimentalAutoClassMode', 'experimentalClassProgressHeight', 'settingsAlwaysOnTop', 'uiScaleShortcuts']);
         Object.keys(clone).forEach((key) => {
             if (!known.has(key)) payload[key] = clone[key];
         });
@@ -4919,6 +4944,7 @@ const UI = {
         if (!EditData.courseRotation.startDate) {
             EditData.courseRotation.startDate = Schedule.getDateKey(Schedule.getMonday(new Date()));
         }
+        if (typeof EditData.uiScaleShortcuts !== 'boolean') EditData.uiScaleShortcuts = true;
         if (!EditData.courseOverrides || typeof EditData.courseOverrides !== 'object' || Array.isArray(EditData.courseOverrides)) EditData.courseOverrides = {};
         if (typeof EditData.logLevel !== 'string') EditData.logLevel = 'WARN';
         if (typeof EditData.experimentalCourseAdjust !== 'boolean') EditData.experimentalCourseAdjust = false;
@@ -4993,6 +5019,9 @@ const UI = {
         if (this.el.inputExperimentalAutoClassMode) {
             this.el.inputExperimentalAutoClassMode.checked = EditData.experimentalAutoClassMode === true;
         }
+        if (this.el.inputUiScaleShortcuts) {
+            this.el.inputUiScaleShortcuts.checked = EditData.uiScaleShortcuts !== false;
+        }
         if (this.el.inputExperimentalClassProgressHeight) {
             const height = normalizeClassProgressHeight(EditData.experimentalClassProgressHeight);
             this.el.inputExperimentalClassProgressHeight.value = String(height);
@@ -5066,6 +5095,8 @@ const UI = {
         if (this.settingsOpening) return;
         if (this.el.viewMain.classList.contains('settings-open')) {
             if (tab) this.switchTab(tab);
+            this.mountSettingsPanel();
+            await this.ensureSettingsVisible();
             return;
         }
         this.settingsOpening = true;
@@ -5093,7 +5124,13 @@ const UI = {
         await new Promise((resolve) => requestAnimationFrame(() => resolve()));
         const panel = this.el.settingsPanel;
         const rect = panel?.getBoundingClientRect();
-        if (rect && rect.height >= 80) return;
+        const isVisible = panel
+            && !panel.hidden
+            && panel.parentElement === this.el.viewMain
+            && rect?.width >= 200
+            && rect.height >= 80;
+        if (isVisible) return;
+        this.mountSettingsPanel();
         try {
             await this.positionWindow(this.computeSettingsWindowSize(), APP_CONFIG.topOffset);
         } catch (error) {
@@ -5168,12 +5205,10 @@ const UI = {
         if (!main || !bottom) return;
         const children = Array.from(bottom.children);
         const templateSection = children.find((section) => section.querySelector('.placeholder-groups'));
-        const blockOrderSection = document.getElementById('block-order-section');
         children.forEach((section) => {
-            if (section === templateSection || section === blockOrderSection) return;
+            if (section === templateSection) return;
             main.appendChild(section);
         });
-        if (blockOrderSection) main.appendChild(blockOrderSection);
         if (templateSection) main.appendChild(templateSection);
         bottom.remove();
     },
@@ -5415,7 +5450,6 @@ const UI = {
     willCloseSettingsWindow: false,
     settingsUndoData: null,
     async closeSettings({ silent = false, save = true } = {}) {
-        this.closeSettingsMoreMenu();
         if (WINDOW_MODE !== 'main') {
             this.willCloseSettingsWindow = true;
             await WindowManager.closeSelf();
@@ -5498,6 +5532,7 @@ const UI = {
         values.push(this.el.inputLaunchTime?.value || '08:00');
         values.push(this.el.inputSnapToTop?.checked === true);
         values.push(this.el.inputAlwaysOnTop?.checked === true);
+        values.push(this.el.inputUiScaleShortcuts?.checked !== false);
         values.push(this.getBottomAlign());
         values.push(
             this.el.inputProfileShowWeather?.checked === true,
@@ -5634,6 +5669,7 @@ const UI = {
         EditData.logLevel = ['DEBUG', 'INFO', 'WARN', 'ERROR'].includes(this.el.inputLogLevel?.value) ? this.el.inputLogLevel.value : 'WARN';
         EditData.experimentalCourseAdjust = this.el.inputExperimentalCourseAdjust?.checked === true;
         EditData.experimentalAutoClassMode = this.el.inputExperimentalAutoClassMode?.checked === true;
+        EditData.uiScaleShortcuts = this.el.inputUiScaleShortcuts?.checked !== false;
         EditData.experimentalClassProgressHeight = normalizeClassProgressHeight(this.el.inputExperimentalClassProgressHeight?.value);
         EditData.settingsAlwaysOnTop = this.el.inputSettingsAlwaysOnTop?.checked === true;
         Logger.setMinLevel(EditData.logLevel);
@@ -5942,42 +5978,6 @@ const UI = {
         this.el.cycleStartDate.value = monday;
         EditData.courseRotation.startDate = monday;
         this.markSettingsDirty();
-    },
-
-    toggleSettingsMoreMenu() {
-        const menu = this.el.settingsMoreMenu;
-        if (!menu) return;
-        const open = menu.hidden;
-        menu.hidden = !open;
-        this.el.btnSettingsMore?.setAttribute('aria-expanded', String(open));
-        if (open) this.positionFloatingPanel(menu, this.el.btnSettingsMore);
-    },
-
-    closeSettingsMoreMenu() {
-        if (!this.el.settingsMoreMenu || this.el.settingsMoreMenu.hidden) return;
-        this.el.settingsMoreMenu.hidden = true;
-        this.el.btnSettingsMore?.setAttribute('aria-expanded', 'false');
-    },
-
-    positionFloatingPanel(panel, anchor) {
-        if (!panel || !anchor) return;
-        const gap = 6;
-        const edge = 8;
-        panel.style.visibility = 'hidden';
-        const rect = anchor.getBoundingClientRect();
-        const width = panel.offsetWidth;
-        const height = panel.offsetHeight;
-        const spaceBelow = window.innerHeight - rect.bottom - gap - edge;
-        const spaceAbove = rect.top - gap - edge;
-        const dropUp = height > spaceBelow && spaceAbove > spaceBelow;
-        const top = dropUp
-            ? Math.max(edge, rect.top - gap - height)
-            : Math.min(rect.bottom + gap, window.innerHeight - height - edge);
-        const left = Math.min(Math.max(edge, rect.right - width), window.innerWidth - width - edge);
-        panel.style.top = `${Math.max(edge, Math.round(top))}px`;
-        panel.style.left = `${Math.max(edge, Math.round(left))}px`;
-        panel.style.right = 'auto';
-        panel.style.visibility = '';
     },
 
     renderDaySelector() {

@@ -208,6 +208,8 @@
   .about-meta { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 8px 12px; font-size: calc(13px * var(--fs-scale)); }
   .about-meta dt { color: var(--text-muted); font-weight: 700; }
   .about-meta dd { color: var(--text-main); }
+  .about-meta a { color: var(--accent-cyan); font-weight: 700; text-decoration: none; }
+  .about-meta a:hover { text-decoration: underline; }
   .update-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .update-status { flex: 1; min-width: 180px; font-size: calc(13px * var(--fs-scale)); font-weight: 700; color: var(--text-sub); }
   .update-status.has-update { color: var(--accent-orange); }
@@ -725,26 +727,6 @@
   #tab-bottom.active > .settings-section:nth-child(5) { grid-column: 1 / -1; }
   #tab-courses.active { display: flex !important; flex-direction: column; gap: 12px; min-height: 0; padding-bottom: 8px; }
 
-  .settings-more { position: relative; }
-  .settings-more-trigger { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: var(--control-height); padding: 0 10px; }
-  .settings-more-trigger svg { width: 16px; height: 16px; }
-  .settings-more-menu {
-    position: fixed; z-index: 5000; min-width: 176px;
-    display: flex; flex-direction: column; padding: 6px; gap: 2px;
-    border: 1px solid var(--border-light); border-radius: 10px; background: var(--bg-card);
-    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
-  }
-  .settings-more-menu[hidden] { display: none !important; }
-  .settings-more-item {
-    display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--control-height);
-    padding: 6px 10px; border: none; border-radius: 6px; background: transparent;
-    color: var(--text-main); font-size: calc(12px * var(--fs-scale)); font-weight: 700;
-    font-family: inherit; text-align: left; cursor: pointer;
-  }
-  .settings-more-item:hover { background: color-mix(in srgb, var(--accent-cyan) 10%, transparent); color: var(--accent-cyan); }
-  .settings-more-item input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent-cyan); }
-  .settings-more-sep { height: 1px; margin: 4px 2px; background: var(--border-light); }
-
   .course-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
   .course-week-pills { display: flex; gap: 4px; flex-wrap: wrap; }
   .course-week-pills .day-btn { min-width: 52px; height: 30px; font-size: calc(12px * var(--fs-scale)); }
@@ -788,12 +770,13 @@
     margin: 0 0 4px; font-size: calc(11px * var(--fs-scale)); font-weight: 800;
     color: var(--text-muted); letter-spacing: 0.04em;
   }
+  .component-order-group { margin-top: 16px; }
   @media (max-width: 720px) {
     .profile-toggle-groups { grid-template-columns: 1fr; }
   }
-  #tab-bottom.active > #block-order-section { grid-column: 1 / -1; }
   .block-order-list { display: flex; flex-direction: column; gap: 4px; }
   .block-order-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--border-light); border-radius: 6px; background: var(--bg-app); }
+  .block-order-row > .switch-row { flex: 1 1 auto; min-width: 0; min-height: 30px; margin: 0; padding: 0; }
   .block-order-name { font-size: calc(13px * var(--fs-scale)); font-weight: 700; color: var(--text-main); }
   .block-order-actions { display: flex; gap: 6px; }
   .block-order-btn { width: 36px; min-width: 36px; height: 30px; min-height: 30px; padding: 0; font-size: 14px; }
@@ -1109,7 +1092,7 @@
 </head>
 <body>
 
-  <div id="config-drop-overlay">释放以加载 JSON 配置</div>
+  <div id="config-drop-overlay">释放以导入 JSON 配置或 Excel 课表</div>
 
   <div class="app-dialog-mask" id="app-dialog" role="dialog" aria-modal="true" aria-hidden="true">
     <div class="app-dialog">
@@ -1151,7 +1134,12 @@
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
         </button>
         <button id="btn-refresh" class="icon-btn">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21v-5h-5"/></svg>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 8.2A8.5 8.5 0 0 0 5.6 6.6L4 9"/>
+            <path d="M4 4v5h5"/>
+            <path d="M4 15.8A8.5 8.5 0 0 0 18.4 17.4L20 15"/>
+            <path d="M20 20v-5h-5"/>
+          </svg>
         </button>
       </div>
     </div>
@@ -1170,7 +1158,7 @@
             <div class="onboarding-step-index">1</div>
             <div class="onboarding-step-body">
               <b>它是什么</b>
-              <span>常驻桌面的课程与天气挂件。拖动任意空白处可移动窗口，右上角依次是刷新与设置。</span>
+              <span>常驻桌面的课程与天气挂件。拖动任意空白处可移动窗口，右上角依次是刷新与设置</span>
             </div>
           </div>
           <div class="onboarding-step">
@@ -1194,9 +1182,9 @@
             天气服务商
           </div>
           <ul class="onboarding-weather-list">
-            <li>在设置的天气页选择服务商，填写经纬度（经度,纬度）。</li>
-            <li>需要密钥的服务商会显示凭据栏；和风天气使用 JWT 凭据。</li>
-            <li>控制台支持在窗口内查看；若站点禁止嵌入，可改用系统浏览器。</li>
+            <li>在设置的天气页选择服务商，填写经纬度（经度,纬度）</li>
+            <li>需要密钥的服务商会显示凭据栏；和风天气使用 JWT 凭据</li>
+            <li>控制台支持在窗口内查看，也可以使用系统浏览器查看</li>
           </ul>
           <div class="onboarding-hint">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
@@ -1225,14 +1213,6 @@
       </div>
       <div id="settings-actions" class="settings-actions">
         <input type="hidden" id="input-theme" value="default">
-        <div class="settings-more" id="settings-more">
-          <button id="btn-settings-more" class="btn btn-secondary settings-more-trigger" type="button" aria-haspopup="menu" aria-expanded="false">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
-          </button>
-          <div class="settings-more-menu" id="settings-more-menu" role="menu" hidden>
-            <button id="btn-restart-guide" class="settings-more-item" type="button" role="menuitem">使用引导</button>
-          </div>
-        </div>
       </div>
     </div>
 
@@ -1248,7 +1228,7 @@
                 <div class="range-value" id="ui-scale-label">100%</div>
               </div>
               <div class="form-group col">
-                <label for="input-main-height-percent">主页高度（占屏幕）</label>
+                <label for="input-main-height-percent">主页高度</label>
                 <input type="range" id="input-main-height-percent" min="4" max="15" step="1" value="7">
                 <div class="range-value" id="main-height-percent-label">7%</div>
               </div>
@@ -1456,22 +1436,24 @@
         <section class="settings-section">
           <h3 class="settings-section-title">界面配置</h3>
           <div class="settings-section-body">
-            <div class="profile-toggle-groups">
-              <div class="profile-toggle-group">
-                <div class="profile-toggle-group-title">顶部栏</div>
-                <label class="switch-row" for="input-profile-show-weather"><input type="checkbox" id="input-profile-show-weather" checked>天气</label>
-                <label class="switch-row" for="input-profile-show-timeline"><input type="checkbox" id="input-profile-show-timeline" checked>课表</label>
-                <label class="switch-row" for="input-profile-show-network"><input type="checkbox" id="input-profile-show-network" checked>网络</label>
-                <label class="switch-row" for="input-profile-show-volume"><input type="checkbox" id="input-profile-show-volume" checked>音量</label>
-                <label class="switch-row" for="input-profile-show-clock"><input type="checkbox" id="input-profile-show-clock">时钟</label>
-                <label class="switch-row" for="input-profile-show-date"><input type="checkbox" id="input-profile-show-date">日期</label>
-                <label class="switch-row" for="input-profile-show-seconds"><input type="checkbox" id="input-profile-show-seconds" checked>显示秒数</label>
-              </div>
-              <div class="profile-toggle-group">
-                <div class="profile-toggle-group-title">底部栏</div>
-                <label class="switch-row" for="input-profile-show-course-time"><input type="checkbox" id="input-profile-show-course-time" checked>课程时间</label>
-                <label class="switch-row" for="input-profile-show-bottom"><input type="checkbox" id="input-profile-show-bottom" checked>底部信息</label>
-              </div>
+            <div class="profile-toggle-group">
+              <div class="profile-toggle-group-title">组件选项</div>
+              <label class="switch-row" for="input-profile-show-course-time"><input type="checkbox" id="input-profile-show-course-time" checked>课程时间</label>
+              <label class="switch-row" for="input-profile-show-seconds"><input type="checkbox" id="input-profile-show-seconds" checked>显示秒数</label>
+            </div>
+            <div id="component-toggle-templates" hidden>
+              <label class="switch-row" for="input-profile-show-weather"><input type="checkbox" id="input-profile-show-weather" checked>天气</label>
+              <label class="switch-row" for="input-profile-show-timeline"><input type="checkbox" id="input-profile-show-timeline" checked>课表</label>
+              <label class="switch-row" for="input-profile-show-network"><input type="checkbox" id="input-profile-show-network" checked>网络</label>
+              <label class="switch-row" for="input-profile-show-volume"><input type="checkbox" id="input-profile-show-volume" checked>音量</label>
+              <label class="switch-row" for="input-profile-show-clock"><input type="checkbox" id="input-profile-show-clock">时钟</label>
+              <label class="switch-row" for="input-profile-show-date"><input type="checkbox" id="input-profile-show-date">日期</label>
+              <label class="switch-row" for="input-profile-show-bottom"><input type="checkbox" id="input-profile-show-bottom" checked>底部信息</label>
+            </div>
+            <div class="component-order-group" id="block-order-section">
+              <div class="profile-toggle-group-title">组件顺序</div>
+              <div id="block-order-list" class="block-order-list"></div>
+              <div class="switch-hint">使用箭头调整主界面各组件的排列顺序</div>
             </div>
           </div>
         </section>
@@ -1562,13 +1544,6 @@
           </div>
         </section>
 
-        <section class="settings-section" id="block-order-section">
-          <h3 class="settings-section-title">区块顺序</h3>
-          <div class="settings-section-body">
-            <div id="block-order-list" class="block-order-list"></div>
-            <div class="switch-hint">使用箭头调整主界面各区块的排列顺序</div>
-          </div>
-        </section>
       </div>
 
       <div class="tab-content" id="tab-manage">
@@ -1622,7 +1597,8 @@
           <h3 class="settings-section-title">实验性选项</h3>
           <div class="settings-section-body">
             <div class="settings-guide-tip experimental-warning"><strong>实验性功能：</strong>以下功能可能不稳定，仅用于测试或开发。使用后可能产生非预期结果，<b>甚至永久破坏软件功能</b></div>
-            <div class="switch-hint">缩放快捷键：Ctrl++ 放大、Ctrl+- 缩小、Ctrl+鼠标滚轮 调整缩放、Ctrl+0 重置缩放</div>
+            <label class="switch-row" for="input-ui-scale-shortcuts"><input id="input-ui-scale-shortcuts" type="checkbox" checked>启用缩放快捷键</label>
+              <div class="switch-hint">Ctrl++ 放大、Ctrl+- 缩小、Ctrl+鼠标滚轮调整缩放、Ctrl+0 重置缩放</div>
             <label class="switch-row" for="input-experimental-course-adjust"><input id="input-experimental-course-adjust" type="checkbox">开启调课</label>
             <div class="switch-hint">开启后可使用全天临时课表、单节调课和调课标记；关闭后隐藏所有调课入口</div>
             <label class="switch-row" for="input-experimental-auto-class-mode"><input id="input-experimental-auto-class-mode" type="checkbox">自动上课模式</label>
@@ -1647,6 +1623,7 @@
               <dt>版本</dt><dd id="about-version">--</dd>
               <dt>作者</dt><dd>JunLoye</dd>
               <dt>应用 ID</dt><dd>com.junloye.classbroom</dd>
+              <dt>文档</dt><dd><a id="about-wiki-link" href="https://junloye.github.io/ClassBroom/">ClassBroom Wiki</a></dd>
               <dt>说明</dt><dd>轻量级教室大屏桌面挂件</dd>
             </dl>
           </div>

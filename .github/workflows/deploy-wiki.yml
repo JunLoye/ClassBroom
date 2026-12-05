@@ -2,7 +2,7 @@ name: Deploy Wiki to GitHub Pages
 
 on:
   push:
-    branches: [main, test, wiki]
+    branches: [main, wiki]
     paths:
       - 'wiki/**'
   workflow_dispatch:

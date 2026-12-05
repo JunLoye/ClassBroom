@@ -54,8 +54,8 @@
   --block-clock: auto;
   --block-date: auto;
   --block-weather: 150px;
-  --block-network: 26px;
-  --block-volume: 26px;
+  --block-network: var(--control-button-size);
+  --block-volume: var(--control-button-size);
   --block-bottom: 0px;
   --block-controls: 84px;
   --control-button-size: 65px;
