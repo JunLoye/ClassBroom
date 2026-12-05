@@ -50,7 +50,8 @@ const Schedule = (() => {
         const extraWeeks = Array.isArray(config.courseRotation?.weeks) ? config.courseRotation.weeks : [];
         const weekIndex = getCycleWeekIndex(date, config.courseRotation?.startDate, extraWeeks.length + 1);
         const weekCourses = weekIndex === 0 ? (config.courses || {}) : (extraWeeks[weekIndex - 1] || {});
-        const hasOverride = Boolean(override && Array.isArray(override.courses));
+        const hasOverride = config.experimentalCourseAdjust === true
+            && Boolean(override && Array.isArray(override.courses));
 
         return {
             courses: hasOverride ? override.courses : (weekCourses[day] || []),

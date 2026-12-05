@@ -1448,13 +1448,18 @@ const Updater = {
                 const version = this.escapeHtml(String(release.tag_name || release.name || '未命名版本').trim());
                 const name = this.escapeHtml(String(release.name || '').trim());
                 const date = release.published_at ? new Date(release.published_at).toLocaleDateString('zh-CN') : '日期未知';
-                const url = this.escapeHtml(String(release.html_url || APP_CONFIG.releasesPage));
-                return `<div class="release-history-item" role="listitem"><div><b>${version}</b>${name && name !== release.tag_name ? `<span> · ${name}</span>` : ''}</div><div class="switch-hint"><time>${this.escapeHtml(date)}</time></div><a href="#" data-release-url="${url}" class="release-history-link">查看发布</a></div>`;
+                const notes = String(release.body || '').trim();
+                return `<div class="release-history-item" role="listitem"><div><b>${version}</b>${name && name !== release.tag_name ? `<span> · ${name}</span>` : ''}</div><div class="switch-hint"><time>${this.escapeHtml(date)}</time></div><button type="button" class="btn btn-secondary release-history-link" data-release-index="${releases.indexOf(release)}">查看详情</button></div>`;
             }).join('');
-            container.querySelectorAll('[data-release-url]').forEach((link) => {
-                link.addEventListener('click', (event) => {
-                    event.preventDefault();
-                    void Neutralino.os.open(link.dataset.releaseUrl);
+            container.querySelectorAll('[data-release-index]').forEach((button) => {
+                button.addEventListener('click', () => {
+                    const release = releases[Number(button.dataset.releaseIndex)];
+                    if (!release) return;
+                    const version = this.escapeHtml(String(release.tag_name || release.name || '未命名版本').trim());
+                    const date = release.published_at ? new Date(release.published_at).toLocaleString('zh-CN') : '日期未知';
+                    const body = String(release.body || '').trim();
+                    const html = `<div class="release-detail-meta"><b>${version}</b><time>${this.escapeHtml(date)}</time></div><div class="update-notes release-detail-body">${body ? this.renderMarkdown(body) : '<p>该版本未提供发布说明。</p>'}</div>`;
+                    void Dialog.show({ title: '发布详情', html, wide: true, type: 'info', buttons: [{ text: '关闭', value: true, primary: true }] });
                 });
             });
         } catch (error) {
@@ -1660,41 +1665,83 @@ const Updater = {
         const html = [];
         let list = null;
         let inCode = false;
+        let alertType = null;
+        let alertLines = [];
+        const alertTitles = { NOTE: '注意', TIP: '提示', IMPORTANT: '重要', WARNING: '警告', CAUTION: '破坏性更新提示（Breaking Changes）' };
         const closeList = () => {
             if (list) { html.push(`</${list}>`); list = null; }
         };
-        lines.forEach((line) => {
-            if (/^```/.test(line)) {
+        const flushAlert = () => {
+            if (!alertType) return;
+            closeList();
+            const body = this.renderMarkdown(alertLines.join('\n'));
+            html.push(`<div class="markdown-alert markdown-alert-${alertType.toLowerCase()}"><div class="markdown-alert-title">${this.escapeHtml(alertTitles[alertType])}</div>${body}</div>`);
+            alertType = null;
+            alertLines = [];
+        };
+        for (let index = 0; index < lines.length; index += 1) {
+            const line = lines[index];
+            const trimmed = line.trim();
+
+            if (alertType) {
+                const quote = line.match(/^\s*>\s?(.*)$/);
+                if (quote) { alertLines.push(quote[1]); continue; }
+                flushAlert();
+            }
+
+            if (/^\s*```/.test(line)) {
                 closeList();
                 html.push(inCode ? '</code></pre>' : '<pre><code>');
                 inCode = !inCode;
-                return;
+                continue;
             }
-            if (inCode) { html.push(`${this.escapeHtml(line)}\n`); return; }
-            const trimmed = line.trim();
-            if (!trimmed) { closeList(); return; }
+            if (inCode) { html.push(`${this.escapeHtml(line)}\n`); continue; }
+
+            const alert = trimmed.match(/^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i);
+            if (alert) {
+                closeList();
+                alertType = alert[1].toUpperCase();
+                continue;
+            }
+
+            if (/^>/.test(trimmed)) {
+                closeList();
+                const quoteLines = [];
+                while (index < lines.length) {
+                    const quote = lines[index].match(/^\s*>\s?(.*)$/);
+                    if (!quote) break;
+                    quoteLines.push(quote[1]);
+                    index += 1;
+                }
+                index -= 1;
+                html.push(`<blockquote>${this.renderMarkdown(quoteLines.join('\n'))}</blockquote>`);
+                continue;
+            }
+
+            if (!trimmed) { closeList(); continue; }
             const heading = trimmed.match(/^(#{1,4})\s+(.*)$/);
             if (heading) {
                 closeList();
                 const level = Math.min(6, heading[1].length + 2);
                 html.push(`<h${level}>${this.renderInline(heading[2])}</h${level}>`);
-                return;
+                continue;
             }
             const bullet = trimmed.match(/^[-*+]\s+(.*)$/);
             if (bullet) {
                 if (list !== 'ul') { closeList(); html.push('<ul>'); list = 'ul'; }
                 html.push(`<li>${this.renderInline(bullet[1])}</li>`);
-                return;
+                continue;
             }
             const ordered = trimmed.match(/^\d+[.)]\s+(.*)$/);
             if (ordered) {
                 if (list !== 'ol') { closeList(); html.push('<ol>'); list = 'ol'; }
                 html.push(`<li>${this.renderInline(ordered[1])}</li>`);
-                return;
+                continue;
             }
             closeList();
             html.push(`<p>${this.renderInline(trimmed)}</p>`);
-        });
+        }
+        flushAlert();
         closeList();
         if (inCode) html.push('</code></pre>');
         return html.join('');
@@ -2353,6 +2400,11 @@ const UI = {
         btnTestWeather: document.getElementById('btn-test-weather'),
         weatherTestStatus: document.getElementById('weather-test-status'),
         recentReleaseList: document.getElementById('recent-release-list'),
+        inputLogLevel: document.getElementById('input-log-level'),
+        btnOpenLog: document.getElementById('btn-open-log'),
+        btnOpenLogFolder: document.getElementById('btn-open-log-folder'),
+        inputExperimentalCourseAdjust: document.getElementById('input-experimental-course-adjust'),
+        inputSettingsAlwaysOnTop: document.getElementById('input-settings-always-on-top'),
         daySelector: document.getElementById('day-selector'),
         inputFullTempToggle: document.getElementById('input-full-temp-toggle'),
         btnCourseMore: document.getElementById('btn-course-more'),
@@ -2392,6 +2444,12 @@ const UI = {
 
         Dialog.bindKeys();
         this.mergeSettingsTabs();
+        CustomSelect.setOptions('select-log-level', [
+            { value: 'DEBUG', label: 'DEBUG（调试）' },
+            { value: 'INFO', label: 'INFO（详细）' },
+            { value: 'WARN', label: 'WARN（警告）' },
+            { value: 'ERROR', label: 'ERROR（仅错误）' }
+        ]);
         this.initCustomSelects();
         CustomDatePicker.initAll();
         CustomSelect.bindGlobal();
@@ -2460,6 +2518,8 @@ const UI = {
             }
         });
         this.el.btnOpenReleases?.addEventListener('click', () => Updater.openReleasePage());
+        this.el.btnOpenLog?.addEventListener('click', () => this.openDeveloperLog(false));
+        this.el.btnOpenLogFolder?.addEventListener('click', () => this.openDeveloperLog(true));
         this.el.btnTestWeather?.addEventListener('click', async () => {
             const button = this.el.btnTestWeather;
             button.disabled = true;
@@ -2517,8 +2577,30 @@ const UI = {
         this.el.cycleStartDate.addEventListener('change', () => this.updateCourseRotationStartDate());
         this.el.inputFullTempToggle?.addEventListener('change', (event) => {
             event.stopPropagation();
+            if (EditData.experimentalCourseAdjust !== true) {
+                this.el.inputFullTempToggle.checked = false;
+                return;
+            }
             if (this.el.inputFullTempToggle.checked) this.startFullDayTemporaryScheduleForDay(CurrentEditDay);
             else this.deleteFullDayTemporaryScheduleForDay(CurrentEditDay);
+        });
+        this.el.inputExperimentalCourseAdjust?.addEventListener('change', () => {
+            const enabled = this.el.inputExperimentalCourseAdjust.checked;
+            EditData.experimentalCourseAdjust = enabled;
+            if (!enabled) {
+                CurrentOverrideDate = '';
+                this.syncFullDayAdjustmentControls();
+            }
+            this.renderDaySelector();
+            this.renderCourseList();
+            this.markSettingsDirty();
+        });
+        this.el.inputSettingsAlwaysOnTop?.addEventListener('change', () => {
+            EditData.settingsAlwaysOnTop = this.el.inputSettingsAlwaysOnTop.checked;
+            void this.applyAlwaysOnTop(this.el.viewMain.classList.contains('settings-open')
+                ? EditData.settingsAlwaysOnTop
+                : EditData.alwaysOnTop);
+            this.markSettingsDirty();
         });
 
 
@@ -4526,8 +4608,11 @@ const UI = {
             countdownName: clone.countdownName || '',
             countdownDate: clone.countdownDate || '',
             weatherRefreshMinutes: Number(clone.weatherRefreshMinutes) || 10,
+            settingsAlwaysOnTop: clone.settingsAlwaysOnTop === true,
             launchEnabled: clone.launchEnabled === true,
             launchTime: /^([01]\d|2[0-3]):([0-5]\d)$/.test(clone.launchTime || '') ? clone.launchTime : '08:00',
+            logLevel: ['DEBUG', 'INFO', 'WARN', 'ERROR'].includes(clone.logLevel) ? clone.logLevel : 'WARN',
+            experimentalCourseAdjust: clone.experimentalCourseAdjust === true,
             autoStart: clone.autoStart === true,
             subjects: Array.isArray(clone.subjects) ? clone.subjects : [],
             courses: clone.courses || {},
@@ -4553,7 +4638,7 @@ const UI = {
             'showClockSeconds', 'alwaysOnTop', 'windowOpacity',
             'showNetwork', 'showVolume',
             'lastUpdateCheckAt', 'latestKnownVersion',
-            'onboardingCompleted', 'onboardingCompletedAt', 'launchEnabled', 'launchTime']);
+            'onboardingCompleted', 'onboardingCompletedAt', 'launchEnabled', 'launchTime', 'logLevel', 'experimentalCourseAdjust', 'settingsAlwaysOnTop']);
         Object.keys(clone).forEach((key) => {
             if (!known.has(key)) payload[key] = clone[key];
         });
@@ -4630,6 +4715,12 @@ const UI = {
             EditData.courseRotation.startDate = Schedule.getDateKey(Schedule.getMonday(new Date()));
         }
         if (!EditData.courseOverrides || typeof EditData.courseOverrides !== 'object' || Array.isArray(EditData.courseOverrides)) EditData.courseOverrides = {};
+        if (typeof EditData.logLevel !== 'string') EditData.logLevel = 'WARN';
+        if (typeof EditData.experimentalCourseAdjust !== 'boolean') EditData.experimentalCourseAdjust = false;
+        if (typeof EditData.settingsAlwaysOnTop !== 'boolean') EditData.settingsAlwaysOnTop = false;
+        Logger.setMinLevel(EditData.logLevel);
+        if (typeof EditData.experimentalCourseAdjust !== 'boolean') EditData.experimentalCourseAdjust = false;
+        if (typeof EditData.logLevel !== 'string') EditData.logLevel = 'WARN';
         Object.values(EditData.courseOverrides).forEach((override) => {
             if (!override || typeof override !== 'object') return;
             if (override.mode !== 'full' && override.mode !== 'single') override.mode = 'single';
@@ -4649,7 +4740,7 @@ const UI = {
         const hasTodayOverride = todayOverride?.mode === 'full'
             || (Array.isArray(todayOverride?.courses)
                 && todayOverride.courses.some((course) => course?.overridden === true));
-        CurrentOverrideDate = hasTodayOverride ? todayOverrideDate : '';
+        CurrentOverrideDate = EditData.experimentalCourseAdjust === true && hasTodayOverride ? todayOverrideDate : '';
         this.el.cycleWeekCount.value = String(EditData.courseRotation.weeks.length + 1);
         this.el.cycleStartDate.value = EditData.courseRotation.startDate;
 
@@ -4683,6 +4774,18 @@ const UI = {
         CustomSelect.setValue('select-theme', this.el.inputTheme.value);
         if (this.el.inputProfileBottomText) this.el.inputProfileBottomText.value = EditData.customBottomText || '';
         this.el.inputWeatherRefreshMinutes.value = EditData.weatherRefreshMinutes || 10;
+        if (this.el.inputLogLevel) {
+            const logLevel = ['DEBUG', 'INFO', 'WARN', 'ERROR'].includes(EditData.logLevel) ? EditData.logLevel : 'WARN';
+            this.el.inputLogLevel.value = logLevel;
+            CustomSelect.setValue('select-log-level', logLevel);
+            Logger.setMinLevel(logLevel);
+        }
+        if (this.el.inputExperimentalCourseAdjust) {
+            this.el.inputExperimentalCourseAdjust.checked = EditData.experimentalCourseAdjust === true;
+        }
+        if (this.el.inputSettingsAlwaysOnTop) {
+            this.el.inputSettingsAlwaysOnTop.checked = EditData.settingsAlwaysOnTop === true;
+        }
         CurrentEditCourseIndex = null;
         this.el.inputCountdownName.value = EditData.countdownName || '';
         this.el.inputCountdownDate.value = EditData.countdownDate || '';
@@ -4760,7 +4863,7 @@ const UI = {
             }
             this.mountSettingsPanel();
             this.markSettingsOpened();
-            await this.applyAlwaysOnTop(true);
+            await this.applyAlwaysOnTop(EditData.settingsAlwaysOnTop === true || AppData.settingsAlwaysOnTop === true || AppData.alwaysOnTop === true);
             await this.ensureSettingsVisible();
         } catch (error) {
             void Logger.error('设置打开失败', { module: 'window', action: 'open-settings' }, error);
@@ -4860,6 +4963,22 @@ const UI = {
     },
 
     
+    async openDeveloperLog(openDirectory = false) {
+        try {
+            if (openDirectory) {
+                await Neutralino.os.open(window.NL_DATAPATH);
+                return;
+            }
+            if (!Logger.logPath) {
+                Logger.logPath = await Neutralino.filesystem.getJoinedPath(window.NL_DATAPATH, 'classbroom.log');
+            }
+            await Neutralino.os.open(Logger.logPath);
+        } catch (error) {
+            void Logger.error('打开日志失败', { module: 'developer', action: 'open-log' }, error);
+            await Dialog.alert(error.message || '无法打开日志文件', '日志无法打开', 'danger');
+        }
+    },
+
     runWeatherGuide() {
         const provider = this.el.inputWeatherProvider;
         if (!provider) return;
@@ -5095,7 +5214,7 @@ const UI = {
         }
         this.unmountSettingsPanel();
         this.applyUiScale(AppData.uiScale);
-        await this.applyAlwaysOnTop(AppData.alwaysOnTop);
+        await this.applyAlwaysOnTop(AppData.settingsAlwaysOnTop === true ? true : AppData.alwaysOnTop);
         this.appliedMainWidth = null;
         this.timelineFit = { mode: '', density: 0 };
         await this.animateWindowSize({ width: APP_CONFIG.windowSize.width, height: APP_CONFIG.windowSize.height }, APP_CONFIG.topOffset);
@@ -5244,7 +5363,9 @@ const UI = {
             TrayHost.scheduleUpdate();
             this.applyWindowOpacity(AppData.windowOpacity);
             const settingsOpenNow = this.el.viewMain.classList.contains('settings-open');
-            await this.applyAlwaysOnTop(settingsOpenNow ? true : AppData.alwaysOnTop);
+            await this.applyAlwaysOnTop(settingsOpenNow
+                ? (AppData.settingsAlwaysOnTop === true || AppData.alwaysOnTop === true)
+                : AppData.alwaysOnTop);
         }, {
             module: 'config',
             action: 'save',
@@ -5294,6 +5415,10 @@ const UI = {
             return false;
         }
         EditData.weatherRefreshMinutes = weatherRefreshMinutes;
+        EditData.logLevel = ['DEBUG', 'INFO', 'WARN', 'ERROR'].includes(this.el.inputLogLevel?.value) ? this.el.inputLogLevel.value : 'WARN';
+        EditData.experimentalCourseAdjust = this.el.inputExperimentalCourseAdjust?.checked === true;
+        EditData.settingsAlwaysOnTop = this.el.inputSettingsAlwaysOnTop?.checked === true;
+        Logger.setMinLevel(EditData.logLevel);
         EditData.autoStart = this.el.inputAutoStart.checked;
         EditData.launchEnabled = this.el.inputLaunchEnabled?.checked === true;
         const launchTime = String(this.el.inputLaunchTime?.value || '').trim();
@@ -5496,6 +5621,7 @@ const UI = {
 
     
     toggleCourseOverride(courseIndex, enabled) {
+        if (EditData.experimentalCourseAdjust !== true) return;
         if (enabled && !CurrentOverrideDate) {
             const date = this.getSelectedEditDate();
             if (!date) return;
@@ -5665,10 +5791,22 @@ const UI = {
 
     syncFullDayTemporaryToggle() {
         if (!this.el.inputFullTempToggle) return;
+        const enabled = EditData.experimentalCourseAdjust === true;
         const date = this.getSelectedEditDateForDay(CurrentEditDay);
-        this.el.inputFullTempToggle.checked = EditData.courseOverrides?.[date]?.mode === 'full'
+        const toggleLabel = this.el.inputFullTempToggle.closest('label');
+        if (toggleLabel) toggleLabel.hidden = !enabled;
+        this.el.inputFullTempToggle.checked = enabled
+            && EditData.courseOverrides?.[date]?.mode === 'full'
             && CurrentOverrideDate === date;
-        this.el.inputFullTempToggle.disabled = !date;
+        this.el.inputFullTempToggle.disabled = !enabled || !date;
+    },
+
+    syncFullDayAdjustmentControls() {
+        if (this.el.inputFullTempToggle) {
+            const toggleLabel = this.el.inputFullTempToggle.closest('label');
+            if (toggleLabel) toggleLabel.hidden = EditData.experimentalCourseAdjust !== true;
+        }
+        this.syncFullDayTemporaryToggle();
     },
 
     deleteFullDayTemporaryScheduleForDay(dayKey) {
@@ -5685,6 +5823,7 @@ const UI = {
     },
 
     startFullDayTemporaryScheduleForDay(dayKey) {
+        if (EditData.experimentalCourseAdjust !== true) return;
         const date = this.getSelectedEditDateForDay(dayKey);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
         const regular = Schedule.resolveCourses(date, { ...EditData, courseOverrides: {} });
@@ -5703,7 +5842,7 @@ const UI = {
         this.renderCourseCycleSelector();
         this.renderDaySelector();
         this.renderCourseList();
-        this.syncFullDayTemporaryToggle();
+        this.syncFullDayAdjustmentControls();
     },
 
     selectEditDay(dayKey) {
@@ -5719,7 +5858,7 @@ const UI = {
         this.renderDaySelector();
         this.renderCourseCycleSelector();
         this.renderCourseList();
-        this.syncFullDayTemporaryToggle();
+        this.syncFullDayAdjustmentControls();
     },
 
     toggleCourseMore(force) {
@@ -5847,7 +5986,7 @@ const UI = {
         const courses = this.getEditCoursesForDay(CurrentEditDay);
         if (!courses || !this.bulkSelected.size) return;
         const count = this.bulkSelected.size;
-        const confirmed = await Dialog.confirm(`删除当前列表中的 ${count} 节课程？此操作会立即生效。`, {
+        const confirmed = await Dialog.confirm(`删除当前列表中的 ${count} 节课程？此操作会立即生效`, {
             title: '批量删除课程', confirmText: `删除 ${count} 节`
         });
         if (!confirmed) return;
@@ -5900,6 +6039,7 @@ const UI = {
         return [remove];
     },
     createCourseOverrideToggle(course, index) {
+        if (EditData.experimentalCourseAdjust !== true) return null;
         const wrapper = document.createElement('div');
         wrapper.className = 'course-editor-switches';
         const button = document.createElement('button');
@@ -6155,7 +6295,7 @@ const UI = {
             row.classList.toggle('bulk-checked', this.bulkSelected.has(index));
             row.dataset.courseIndex = String(index);
             row.addEventListener('click', (event) => {
-                if (event.target.closest('button, input, textarea, select, details, .custom-select, .custom-date-picker, .course-editor-form, .course-time-panel')) return;
+                if (event.target.closest('button, input, textarea, select, details, .custom-select, .custom-date-picker, .course-time-panel')) return;
                 if (this.bulkMode) {
                     this.toggleBulkSelect(index);
                     return;
@@ -6194,7 +6334,9 @@ const UI = {
                 if (this.getSelectedCourseOverride()?.mode === 'full') {
                     row.append(editForm, timePanel, btnDelete);
                 } else {
-                    row.append(editForm, timePanel, this.createCourseOverrideToggle(course, index), btnDelete);
+                    const overrideToggle = this.createCourseOverrideToggle(course, index);
+                    if (overrideToggle) row.append(editForm, timePanel, overrideToggle, btnDelete);
+                    else row.append(editForm, timePanel, btnDelete);
                 }
                 if (isAdjusted) row.appendChild(this.createAdjustedTag());
                 this.el.courseList.appendChild(row);
@@ -6621,6 +6763,8 @@ const App = {
             if (!(await App.ensureElevated())) return;
             await Logger.init();
             await Store.init();
+            Logger.setMinLevel(['DEBUG', 'INFO', 'WARN', 'ERROR'].includes(AppData.logLevel) ? AppData.logLevel : 'WARN');
+            if (typeof AppData.experimentalCourseAdjust !== 'boolean') AppData.experimentalCourseAdjust = false;
             this.configSignature = await this.getConfigSignature();
             await this.bindChildWindowEvents();
             mainWindowHeightPercent = normalizeMainHeightPercent(AppData.mainHeightPercent);
