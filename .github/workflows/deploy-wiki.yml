@@ -2,12 +2,11 @@ name: Deploy Wiki to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, test, wiki]
     paths:
-      - 'wiki/**' # 仅当 wiki 目录有变动时触发
-  workflow_dispatch: # 允许手动触发
+      - 'wiki/**'
+  workflow_dispatch:
 
-# 设置 GITHUB_TOKEN 的权限，以允许部署到 GitHub Pages
 permissions:
   contents: read
   pages: write
