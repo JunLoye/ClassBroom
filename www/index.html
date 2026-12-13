@@ -871,6 +871,52 @@
   .course-more-btn { flex: 0 0 auto; height: 34px; padding: 0 12px; font-size: calc(12px * var(--fs-scale)); font-weight: 700; }
   .course-temp-toggle { display: inline-flex; align-items: center; gap: 6px; height: 34px; flex: 0 0 auto; color: var(--text-sub); font-size: calc(12px * var(--fs-scale)); font-weight: 800; cursor: pointer; }
   .course-temp-toggle input { width: 34px; height: 18px; margin: 0; accent-color: var(--accent-orange); }
+  .course-temp-button { display: inline-flex; align-items: center; gap: 7px; height: 34px; flex: 0 0 auto; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--accent-orange) 42%, var(--border-light)); border-radius: 7px; background: color-mix(in srgb, var(--accent-orange) 8%, var(--bg-card)); color: var(--accent-orange); font-family: inherit; font-size: calc(12px * var(--fs-scale)); font-weight: 800; cursor: pointer; }
+  .course-temp-button:hover { background: color-mix(in srgb, var(--accent-orange) 14%, var(--bg-card)); }
+  .course-temp-button-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-orange); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-orange) 12%, transparent); }
+  .temporary-course-view { display: flex; flex-direction: column; gap: 10px; min-height: 220px; }
+  .temporary-course-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 12px; min-height: 280px; }
+  .temporary-calendar-sidebar { position: sticky; top: 0; align-self: start; min-width: 0; border-right: 1px solid var(--border-light); padding-right: 12px; }
+  .temporary-calendar { width: 100%; }
+  .temporary-calendar-header { display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .temporary-calendar-month { text-align: center; color: var(--text-main); font-size: calc(13px * var(--fs-scale)); font-weight: 800; }
+  .temporary-calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+  .temporary-calendar-weekday { padding: 4px 0; color: var(--text-muted); font-size: 10px; font-weight: 800; text-align: center; }
+  .temporary-calendar-day { position: relative; width: 100%; aspect-ratio: 1; min-width: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-main); font-family: inherit; font-size: calc(11px * var(--fs-scale)); font-weight: 700; cursor: pointer; }
+  .temporary-calendar-day:hover { border-color: color-mix(in srgb, var(--accent-cyan) 45%, var(--border-light)); }
+  .temporary-calendar-day.outside { color: var(--text-muted); opacity: 0.42; }
+  .temporary-calendar-day.today { border-color: var(--accent-cyan); }
+  .temporary-calendar-day.selected { background: var(--accent-orange); color: #fff; }
+  .temporary-calendar-day.has-override::after { content: ''; position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; transform: translateX(-50%); border-radius: 50%; background: var(--accent-orange); }
+  .temporary-calendar-day.selected.has-override::after { background: #fff; }
+  .temporary-course-content { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  @media (max-width: 720px) { .temporary-course-layout { grid-template-columns: 220px minmax(0, 1fr); } }
+  .temporary-course-view[hidden] { display: none !important; }
+  #tab-courses.temporary-mode > :not(.temporary-course-view) { display: none !important; }
+  .temporary-course-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .temporary-course-back { height: 34px; min-height: 34px; }
+  .temporary-date-controls { display: inline-flex; align-items: center; gap: 4px; }
+  .temporary-date-controls input { height: 34px; min-width: 145px; padding: 4px 8px; border: 1px solid var(--border-light); border-radius: 6px; background: var(--bg-card); color: var(--text-main); font-family: inherit; font-size: calc(12px * var(--fs-scale)); font-weight: 700; }
+  .temporary-date-browser { display: flex; align-items: center; gap: 8px; min-height: 34px; }
+  .temporary-date-browser-label { flex: 0 0 auto; color: var(--text-muted); font-size: calc(12px * var(--fs-scale)); font-weight: 800; }
+  .temporary-date-list { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+  .temporary-date-chip { height: 30px; flex: 0 0 auto; padding: 0 9px; border: 1px solid var(--border-light); border-radius: 6px; background: var(--bg-card); color: var(--text-sub); font-family: inherit; font-size: calc(11px * var(--fs-scale)); font-weight: 800; cursor: pointer; }
+  .temporary-date-chip.active { border-color: var(--accent-orange); background: color-mix(in srgb, var(--accent-orange) 12%, var(--bg-card)); color: var(--accent-orange); }
+  .temporary-date-empty { color: var(--text-muted); font-size: calc(12px * var(--fs-scale)); }
+  .temporary-date-nav { width: 34px; height: 34px; border: 1px solid var(--border-light); border-radius: 6px; background: var(--bg-card); color: var(--text-sub); font-size: 20px; line-height: 1; cursor: pointer; }
+  .temporary-course-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 8px 10px; border-bottom: 1px solid var(--border-light); }
+  .temporary-course-summary > div:first-child { display: flex; flex-direction: column; gap: 3px; }
+  .temporary-course-kicker { color: var(--accent-orange); font-size: calc(11px * var(--fs-scale)); font-weight: 800; }
+  .temporary-course-summary strong { color: var(--text-main); font-size: calc(15px * var(--fs-scale)); }
+  .temporary-course-mode { display: inline-flex; gap: 3px; padding: 3px; border: 1px solid var(--border-light); border-radius: 7px; background: var(--bg-app); }
+  .temporary-mode-btn { height: 30px; padding: 0 10px; border: none; border-radius: 5px; background: transparent; color: var(--text-sub); font-family: inherit; font-size: calc(12px * var(--fs-scale)); font-weight: 800; cursor: pointer; }
+  .temporary-mode-btn.active { background: var(--accent-orange); color: #fff; }
+  .temporary-course-list { min-height: 120px; }
+  .temporary-course-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+  .temporary-course-actions .btn { width: 100%; height: 32px; min-height: 32px; padding: 0 8px; font-size: calc(12px * var(--fs-scale)); }
+  #btn-temporary-clear { border-color: var(--accent-red); background: var(--accent-red); color: #fff; }
+  #btn-temporary-clear:hover:not(:disabled) { filter: brightness(0.92); }
+  #btn-temporary-clear:disabled { border-color: var(--border-light); background: color-mix(in srgb, var(--text-muted) 10%, var(--bg-card)); color: var(--text-muted); cursor: not-allowed; opacity: 0.72; }
   .day-btn.temporary-active { background: var(--accent-orange); color: #fff; }
   .course-more-panel { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
   .course-more-panel[hidden] { display: none !important; }
@@ -913,7 +959,7 @@
   .course-subject-panel { grid-column: 1; grid-row: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
   .course-time-panel { grid-column: 2; grid-row: 1; width: 100%; min-width: 0; display: flex; align-items: center; justify-content: stretch; overflow: visible; }
   .course-item.selected > .course-editor-switches { grid-column: 3; grid-row: 2; align-self: start; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .course-item.selected > .btn-delete { grid-column: 4; grid-row: 2; align-self: start; justify-self: end; margin-left: 0; }
+  .course-item.selected > .btn-delete { grid-column: 4; grid-row: 2; align-self: end; justify-self: end; margin-left: 0; }
   .course-item:not(.selected) > .btn-delete { grid-column: 3; grid-row: 1; justify-self: end; margin-left: 0; }
   .course-item.selected .btn-delete { margin-left: 0; align-self: start; }
   .course-override-switch { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 2px; border: none; background: transparent; color: var(--text-sub); font-family: inherit; font-size: calc(12px * var(--fs-scale)); font-weight: 700; cursor: pointer; user-select: none; }
@@ -1032,8 +1078,9 @@
   .course-time-range-thumb.end:active::after,
   .course-time-range-thumb.end:focus-visible::after { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent-green, #059669) 24%, transparent); }
 
-  .btn-delete { background: color-mix(in srgb, var(--text-muted) 8%, transparent); color: var(--text-muted); border: none; width: var(--control-height); height: var(--control-height); min-height: var(--control-height); border-radius: var(--control-radius); font-size: 20px; display: flex; justify-content: center; align-items: center; cursor: pointer; flex-shrink: 0; }
-  .btn-delete:hover { background: color-mix(in srgb, var(--accent-red) 12%, transparent); color: var(--accent-red); }
+  .btn-delete { background: transparent; color: var(--text-muted); border: 1px solid transparent; width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 6px; display: flex; justify-content: center; align-items: center; cursor: pointer; flex-shrink: 0; }
+  .btn-delete:hover { border-color: color-mix(in srgb, var(--accent-red) 24%, var(--border-light)); background: color-mix(in srgb, var(--accent-red) 8%, transparent); color: var(--accent-red); }
+  .btn-delete:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent-red) 45%, transparent); outline-offset: 1px; }
   .day-btn { min-height: var(--control-height); min-width: 52px; }
   .course-day-tabs .day-btn { min-height: 36px; }
   .course-header .mode-toggle { margin-left: auto; padding: 0 14px; height: 32px; font-size: calc(12px * var(--fs-scale)); font-weight: 800; }
@@ -1383,7 +1430,7 @@
           <div class="course-week-pills" id="cycle-week-selector" aria-label="选择轮换周"></div>
           <div class="course-day-row">
             <div class="day-selector course-day-tabs" id="day-selector"></div>
-            <label class="course-temp-toggle" for="input-full-temp-toggle"><input type="checkbox" id="input-full-temp-toggle"><span>临时课表</span></label>
+            <button type="button" id="btn-temporary-courses" class="course-temp-button" aria-expanded="false"><span class="course-temp-button-dot" aria-hidden="true"></span>临时课表</button>
             <button type="button" id="btn-course-more" class="btn btn-secondary course-more-btn" aria-expanded="false" aria-controls="course-more-panel">更多设置</button>
           </div>
         </div>
@@ -1410,6 +1457,33 @@
             </div>
             <div class="subject-manager-list" id="subject-list"></div>
           </details>
+        </div>
+        <div class="temporary-course-view" id="temporary-course-view" hidden>
+          <div class="temporary-course-toolbar">
+            <button type="button" id="btn-temporary-back" class="btn btn-secondary temporary-course-back">返回正常课表</button>
+          </div>
+          <div class="temporary-course-layout">
+            <aside class="temporary-calendar-sidebar" aria-label="临时课表日历">
+              <div class="temporary-calendar" id="temporary-calendar"></div>
+              <div class="temporary-course-actions">
+                <button type="button" id="btn-temporary-clear" class="btn btn-secondary">删除</button>
+                <button type="button" id="btn-temporary-add" class="btn btn-primary">添加课程</button>
+              </div>
+            </aside>
+            <div class="temporary-course-content">
+              <div class="temporary-course-summary">
+                <div>
+                  <span class="temporary-course-kicker">临时课表</span>
+                  <strong id="temporary-course-date-label">选择日期</strong>
+                </div>
+                <div class="temporary-course-mode" role="group" aria-label="临时课表模式">
+                  <button type="button" id="btn-temporary-full" class="temporary-mode-btn active">整天替换</button>
+                  <button type="button" id="btn-temporary-single" class="temporary-mode-btn">单节调课</button>
+                </div>
+              </div>
+              <div class="temporary-course-list course-list" id="temporary-course-list"></div>
+            </div>
+          </div>
         </div>
         <div class="course-bulk-bar" id="course-bulk-bar" hidden>
           <label class="switch-row bulk-select-all" for="input-bulk-select-all">
@@ -1599,8 +1673,7 @@
             <div class="settings-guide-tip experimental-warning"><strong>实验性功能：</strong>以下功能可能不稳定，仅用于测试或开发。使用后可能产生非预期结果，<b>甚至永久破坏软件功能</b></div>
             <label class="switch-row" for="input-ui-scale-shortcuts"><input id="input-ui-scale-shortcuts" type="checkbox" checked>启用缩放快捷键</label>
               <div class="switch-hint">Ctrl++ 放大、Ctrl+- 缩小、Ctrl+鼠标滚轮调整缩放、Ctrl+0 重置缩放</div>
-            <label class="switch-row" for="input-experimental-course-adjust"><input id="input-experimental-course-adjust" type="checkbox">开启调课</label>
-            <div class="switch-hint">开启后可使用全天临时课表、单节调课和调课标记；关闭后隐藏所有调课入口</div>
+            <div class="switch-hint">临时课表、单节调课和调课标记已常驻启用，可按日期独立管理</div>
             <label class="switch-row" for="input-experimental-auto-class-mode"><input id="input-experimental-auto-class-mode" type="checkbox">自动上课模式</label>
             <div class="switch-hint">上课时主界面只显示课程进度条，下课后自动恢复</div>
             <div class="form-group">
@@ -1660,12 +1733,14 @@
   <script src="js/display-settings.js"></script>
   <script src="js/release-selector.js"></script>
   <script src="js/course-override.js"></script>
+  <script src="js/course-adjustment.js"></script>
   <script src="js/course-bulk.js"></script>
   <script src="js/time-range.js"></script>
   <script src="js/touch-slider.js"></script>
   <script src="js/course-import.js"></script>
   <script src="js/vendor/xlsx.full.min.js"></script>
   <script src="js/course-export.js"></script>
+  <script src="js/weather.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

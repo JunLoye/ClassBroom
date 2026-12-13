@@ -2421,6 +2421,19 @@ const UI = {
         inputFullTempToggle: document.getElementById('input-full-temp-toggle'),
         btnCourseMore: document.getElementById('btn-course-more'),
         courseMorePanel: document.getElementById('course-more-panel'),
+        btnTemporaryCourses: document.getElementById('btn-temporary-courses'),
+        temporaryCourseView: document.getElementById('temporary-course-view'),
+        btnTemporaryBack: document.getElementById('btn-temporary-back'),
+        btnTemporaryPrev: document.getElementById('btn-temporary-prev'),
+        btnTemporaryNext: document.getElementById('btn-temporary-next'),
+        inputTemporaryDate: document.getElementById('input-temporary-date'),
+        temporaryCourseDateLabel: document.getElementById('temporary-course-date-label'),
+        btnTemporaryFull: document.getElementById('btn-temporary-full'),
+        btnTemporarySingle: document.getElementById('btn-temporary-single'),
+        temporaryCourseList: document.getElementById('temporary-course-list'),
+        btnTemporaryClear: document.getElementById('btn-temporary-clear'),
+        btnTemporaryAdd: document.getElementById('btn-temporary-add'),
+        temporaryCalendar: document.getElementById('temporary-calendar'),
 
         cycleWeekCount: document.getElementById('input-cycle-week-count'),
         cycleStartDate: document.getElementById('input-cycle-start-date'),
@@ -2483,6 +2496,17 @@ const UI = {
         this.el.btnSettings.addEventListener('click', () => this.openSettingsPanel());
         this.el.btnCloseSettings?.addEventListener('click', () => this.closeSettings());
         this.el.btnCourseMore?.addEventListener('click', () => this.toggleCourseMore());
+        this.el.btnTemporaryCourses?.addEventListener('click', () => this.enterTemporaryCourseView());
+        this.el.btnTemporaryBack?.addEventListener('click', () => this.exitTemporaryCourseView());
+        this.el.btnTemporaryPrev?.addEventListener('click', () => this.shiftTemporaryDate(-1));
+        this.el.btnTemporaryNext?.addEventListener('click', () => this.shiftTemporaryDate(1));
+        this.el.inputTemporaryDate?.addEventListener('change', () => {
+            if (this.el.inputTemporaryDate.value) this.setTemporaryDate(this.el.inputTemporaryDate.value);
+        });
+        this.el.btnTemporaryFull?.addEventListener('click', () => this.setTemporaryMode('full'));
+        this.el.btnTemporarySingle?.addEventListener('click', () => this.setTemporaryMode('single'));
+        this.el.btnTemporaryClear?.addEventListener('click', () => this.clearTemporaryCourse());
+        this.el.btnTemporaryAdd?.addEventListener('click', () => this.addTemporaryCourse());
         this.el.btnImportConfig.addEventListener('click', () => {
             this.importConfig();
         });
@@ -2590,10 +2614,6 @@ const UI = {
         this.el.cycleStartDate.addEventListener('change', () => this.updateCourseRotationStartDate());
         this.el.inputFullTempToggle?.addEventListener('change', (event) => {
             event.stopPropagation();
-            if (EditData.experimentalCourseAdjust !== true) {
-                this.el.inputFullTempToggle.checked = false;
-                return;
-            }
             if (this.el.inputFullTempToggle.checked) this.startFullDayTemporaryScheduleForDay(CurrentEditDay);
             else this.deleteFullDayTemporaryScheduleForDay(CurrentEditDay);
         });
@@ -4934,7 +4954,7 @@ const UI = {
         const hasTodayOverride = todayOverride?.mode === 'full'
             || (Array.isArray(todayOverride?.courses)
                 && todayOverride.courses.some((course) => course?.overridden === true));
-        CurrentOverrideDate = EditData.experimentalCourseAdjust === true && hasTodayOverride ? todayOverrideDate : '';
+        CurrentOverrideDate = hasTodayOverride ? todayOverrideDate : '';
         this.el.cycleWeekCount.value = String(EditData.courseRotation.weeks.length + 1);
         this.el.cycleStartDate.value = EditData.courseRotation.startDate;
 
@@ -4973,9 +4993,6 @@ const UI = {
             this.el.inputLogLevel.value = logLevel;
             CustomSelect.setValue('select-log-level', logLevel);
             Logger.setMinLevel(logLevel);
-        }
-        if (this.el.inputExperimentalCourseAdjust) {
-            this.el.inputExperimentalCourseAdjust.checked = EditData.experimentalCourseAdjust === true;
         }
         if (this.el.inputExperimentalAutoClassMode) {
             this.el.inputExperimentalAutoClassMode.checked = EditData.experimentalAutoClassMode === true;
@@ -5734,6 +5751,157 @@ const UI = {
         UI.applyTheme(this.previewedProfileTheme);
     },
 
+    temporaryModeActive: false,
+    temporaryDate: '',
+    temporaryMode: 'full',
+    temporarySelectedIndex: null,
+    temporaryCalendarMonth: null,
+
+    getCourseAdjustmentHost() {
+        this.editData = EditData;
+        this.getTodayKey = () => Schedule.getDateKey(new Date());
+        this.scheduleGetDateKey = (date) => Schedule.getDateKey(date);
+        this.customDatePickerSync = () => CustomDatePicker.syncAll();
+        this.resolveCourses = (date, config = {}) => Schedule.resolveCourses(date, { ...EditData, ...config });
+        this.formatDate = (date) => CustomDatePicker.formatDate(date);
+        this.parseDate = (date) => CustomDatePicker.parse(date);
+        this.dateKey = (date) => CustomDatePicker.dateKey(date);
+        this.dayMap = DAY_MAP;
+        this.courseOverrideEnsure = (overrides, date, resolved, mode) => CourseOverride.ensure(overrides, date, resolved, mode);
+        this.courseOverrideRemove = (overrides, date) => CourseOverride.remove(overrides, date);
+        return this;
+    },
+
+    enterTemporaryCourseView() {
+        CourseAdjustment.enter(this.getCourseAdjustmentHost());
+    },
+
+    exitTemporaryCourseView() {
+        CourseAdjustment.exit(this.getCourseAdjustmentHost());
+    },
+
+    setTemporaryDate(date) {
+        CourseAdjustment.setDate(this.getCourseAdjustmentHost(), date);
+    },
+
+    shiftTemporaryDate(offset) {
+        CourseAdjustment.shiftDate(this.getCourseAdjustmentHost(), offset);
+    },
+
+    ensureTemporaryOverride(mode = this.temporaryMode) {
+        return CourseAdjustment.ensureOverride(this.getCourseAdjustmentHost(), mode);
+    },
+
+    setTemporaryMode(mode) {
+        CourseAdjustment.setMode(this.getCourseAdjustmentHost(), mode);
+    },
+
+    clearTemporaryCourse() {
+        CourseAdjustment.clear(this.getCourseAdjustmentHost());
+    },
+
+    addTemporaryCourse() {
+        CourseAdjustment.addCourse(this.getCourseAdjustmentHost());
+    },
+
+    renderTemporaryCourseView() {
+        CourseAdjustment.renderView(this.getCourseAdjustmentHost());
+    },
+
+    renderTemporaryCalendar() {
+        CourseAdjustment.renderCalendar(this.getCourseAdjustmentHost());
+    },
+
+    renderTemporaryCourseList() {
+        const list = this.el.temporaryCourseList;
+        if (!list) return;
+        list.innerHTML = '';
+        const override = EditData.courseOverrides?.[this.temporaryDate];
+        const regular = Schedule.resolveCourses(this.temporaryDate, { ...EditData, courseOverrides: {} }).courses || [];
+        const courses = override?.courses?.length ? override.courses : regular;
+        if (!courses.length) {
+            const empty = document.createElement('div');
+            empty.className = 'course-empty-state';
+            empty.innerHTML = '<b>该日暂无课程</b><span>点击“添加课程”创建临时安排</span>';
+            list.appendChild(empty);
+            return;
+        }
+        courses.forEach((course, index) => {
+            const row = document.createElement('div');
+            row.className = 'course-item';
+            row.classList.toggle('selected', this.temporarySelectedIndex === index);
+            row.dataset.courseIndex = String(index);
+            row.addEventListener('click', () => {
+                if (this.temporarySelectedIndex === index) return;
+                this.temporarySelectedIndex = index;
+                this.renderTemporaryCourseList();
+            });
+            if (this.temporarySelectedIndex === index) {
+                row.appendChild(this.createCourseEditForm(course, index));
+                const timePanel = document.createElement('div');
+                timePanel.className = 'course-time-panel';
+                timePanel.appendChild(this.createCourseTimeRangeEditor(course, index));
+                row.appendChild(timePanel);
+                if (this.temporaryMode === 'single') {
+                    const switchWrap = document.createElement('div');
+                    switchWrap.className = 'course-editor-switches';
+                    const switchButton = document.createElement('button');
+                    switchButton.type = 'button';
+                    switchButton.className = 'course-override-switch';
+                    switchButton.setAttribute('role', 'switch');
+                    switchButton.setAttribute('aria-checked', course.overridden === true ? 'true' : 'false');
+                    switchButton.append(document.createTextNode('调课'));
+                    switchButton.addEventListener('click', (event) => {
+                        event.stopPropagation();
+                        const override = this.ensureTemporaryOverride('single');
+                        course.overridden = course.overridden !== true;
+                        if (override?.courses?.[index]) {
+                            override.courses[index].overridden = course.overridden;
+                        }
+                        switchButton.setAttribute('aria-checked', course.overridden ? 'true' : 'false');
+                        this.markSettingsDirty();
+                        this.renderTemporaryCalendar();
+                    });
+                    switchWrap.appendChild(switchButton);
+                    row.appendChild(switchWrap);
+                }
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'btn-delete';
+                remove.textContent = '×';
+                remove.title = '删除课程';
+                remove.addEventListener('click', (event) => {
+                    event.stopPropagation();
+                    if (this.temporaryModeActive) {
+                        const override = this.ensureTemporaryOverride(this.temporaryMode);
+                        override?.courses?.splice(index, 1);
+                    } else {
+                        courses.splice(index, 1);
+                    }
+                    this.temporarySelectedIndex = null;
+                    this.markSettingsDirty();
+                    this.renderTemporaryCourseList();
+                });
+                row.appendChild(remove);
+            } else {
+                const name = document.createElement('span');
+                name.className = 'course-name-summary';
+                name.textContent = `${index + 1}. ${course.course || '未设置课程'}`;
+                const time = document.createElement('span');
+                time.className = 'course-time-summary';
+                time.textContent = `${course.start || '--:--'}–${course.end || '--:--'}`;
+                row.append(name, time);
+                if (course.overridden === true) {
+                    const tag = document.createElement('span');
+                    tag.className = 'course-adjusted-tag';
+                    tag.textContent = '调课';
+                    row.appendChild(tag);
+                }
+            }
+            list.appendChild(row);
+        });
+    },
+
     getSelectedCourseOverride() {
         return EditData.courseOverrides?.[CurrentOverrideDate] || null;
     },
@@ -5844,7 +6012,6 @@ const UI = {
 
     
     toggleCourseOverride(courseIndex, enabled) {
-        if (EditData.experimentalCourseAdjust !== true) return;
         if (enabled && !CurrentOverrideDate) {
             const date = this.getSelectedEditDate();
             if (!date) return;
@@ -5978,7 +6145,7 @@ const UI = {
 
     syncFullDayTemporaryToggle() {
         if (!this.el.inputFullTempToggle) return;
-        const enabled = EditData.experimentalCourseAdjust === true;
+        const enabled = true;
         const date = this.getSelectedEditDateForDay(CurrentEditDay);
         const toggleLabel = this.el.inputFullTempToggle.closest('label');
         if (toggleLabel) toggleLabel.hidden = !enabled;
@@ -5991,7 +6158,7 @@ const UI = {
     syncFullDayAdjustmentControls() {
         if (this.el.inputFullTempToggle) {
             const toggleLabel = this.el.inputFullTempToggle.closest('label');
-            if (toggleLabel) toggleLabel.hidden = EditData.experimentalCourseAdjust !== true;
+            if (toggleLabel) toggleLabel.hidden = false;
         }
         this.syncFullDayTemporaryToggle();
     },
@@ -6010,7 +6177,6 @@ const UI = {
     },
 
     startFullDayTemporaryScheduleForDay(dayKey) {
-        if (EditData.experimentalCourseAdjust !== true) return;
         const date = this.getSelectedEditDateForDay(dayKey);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
         const regular = Schedule.resolveCourses(date, { ...EditData, courseOverrides: {} });
@@ -6212,7 +6378,7 @@ const UI = {
         this.markSettingsDirty();
     },
 
-    createCourseActionButtons(course, index) {
+    createCourseActionButtons(course, index, courses) {
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'btn-delete';
@@ -6226,7 +6392,6 @@ const UI = {
         return [remove];
     },
     createCourseOverrideToggle(course, index) {
-        if (EditData.experimentalCourseAdjust !== true) return null;
         const wrapper = document.createElement('div');
         wrapper.className = 'course-editor-switches';
         const button = document.createElement('button');
@@ -6261,6 +6426,13 @@ const UI = {
     
     
     applyCourseSubjectChange(courseIndex, course, previous) {
+        if (this.temporaryModeActive) {
+            const override = this.ensureTemporaryOverride(this.temporaryMode);
+            if (override?.courses?.[courseIndex]) {
+                override.courses[courseIndex].course = course.course;
+                if (this.temporaryMode === 'single') override.courses[courseIndex].overridden = true;
+            }
+        }
         const menu = document.getElementById(`course-subject-menu-${courseIndex}`);
         const trigger = menu?.querySelector('.course-subject-menu-trigger');
         if (trigger) {
@@ -6407,7 +6579,7 @@ const UI = {
     },
 
     /** 构建课程起止时间滑条（触控 / 鼠标 / 键盘通用） */
-    createCourseTimeRangeEditor(course) {
+    createCourseTimeRangeEditor(course, courseIndex = null) {
         const MIN_COURSE_TIME = 360;
         const MAX_COURSE_TIME = 1410;
         const COURSE_TIME_STEP = 5;
@@ -6434,6 +6606,15 @@ const UI = {
             onChange: (nextStart, nextEnd) => {
                 course.start = minutesToTime(nextStart);
                 course.end = minutesToTime(nextEnd);
+                if (this.temporaryModeActive) {
+                    const override = this.ensureTemporaryOverride(this.temporaryMode);
+                    const target = override?.courses?.[courseIndex];
+                    if (target) {
+                        target.start = course.start;
+                        target.end = course.end;
+                        if (this.temporaryMode === 'single') target.overridden = true;
+                    }
+                }
                 this.markSettingsDirty();
             }
         });
@@ -6505,7 +6686,7 @@ const UI = {
 
             const subjectPanel = document.createElement('div');
             subjectPanel.className = 'course-subject-panel';
-            const [btnDelete] = this.createCourseActionButtons(course, index);
+            const [btnDelete] = this.createCourseActionButtons(course, index, courses);
 
             let isAdjusted = Boolean(adjustedFlags?.[index]);
             if (isAdjusted) row.classList.add('is-adjusted');
@@ -6966,30 +7147,39 @@ const App = {
             UI.renderCustomBottomInfo();
             this.startRefreshTimers();
             this.scheduleLaunchTime();
-            this.revealMainWindow();
+            await this.revealMainWindow();
             void this.refreshWeather();
             void Updater.renderRecentReleases();
             Updater.scheduleStartupCheck();
             if (AppData.onboardingCompleted !== true) {
                 await Onboarding.openWindow();
             }
+        } catch (error) {
+            try {
+                await Logger.error('应用初始化失败', { module: 'lifecycle', action: 'init' }, error);
+            } catch (logError) { }
+            throw error;
         } finally {
             UI.revealBootView();
         }
     },
 
-    revealMainWindow() {
+    async revealMainWindow() {
         UI.revealBootView();
         if (!this.launchTimeReached()) {
             UI.windowVisible = false;
-            try { void Neutralino.window.hide(); } catch (error) { }
+            try { await Neutralino.window.hide(); } catch (error) { }
             return;
         }
-        if (UI.windowVisible) return;
         UI.windowVisible = true;
         try {
-            void Neutralino.window.show();
-        } catch (error) { }
+            await UI.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
+            await Neutralino.window.show();
+            await UI.applyAlwaysOnTop(AppData.alwaysOnTop);
+            await Neutralino.window.focus();
+        } catch (error) {
+            void Logger.error('显示主窗口失败', { module: 'window', action: 'reveal-main' }, error);
+        }
     },
     refreshCourses() {
         try {
@@ -7084,6 +7274,11 @@ window.onload = async () => {
         try {
             await UI.init();
             await App.init();
+        } catch (error) {
+            try {
+                await Logger.error('主窗口启动失败', { module: 'lifecycle', action: 'startup' }, error);
+            } catch (logError) { }
+            UI.revealBootView();
         } finally {
             UI.revealBootView();
         }
