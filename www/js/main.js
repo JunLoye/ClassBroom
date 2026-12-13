@@ -112,7 +112,7 @@ const BLOCK_ORDER_LABELS = {
     weather: '天气',
     network: '网络',
     volume: '音量',
-    bottom: '底部信息',
+    bottom: '自定义信息',
     controls: '控制按钮'
 };
 const BLOCK_ORDER_TOGGLE_INPUTS = {
@@ -211,6 +211,7 @@ const Base64Util = {
 
 const REG_PATH = 'HKCU\\Software\\ClassBroom';
 const REG_KEY = 'ConfigData';
+const escapePowerShellSingleQuoted = (value) => String(value).replace(/'/g, "''");
 
 function windSpeedText(value, unit) {
     const speed = Number(value);
@@ -607,47 +608,45 @@ window.addEventListener('unhandledrejection', (event) => {
 });
 
 const Store = {
-    async getConfigPath() {
-        try {
-            return await Neutralino.filesystem.getJoinedPath(window.NL_DATAPATH, 'config.json');
-        } catch (error) {
-            return 'config.json';
-        }
-    },
     async init() {
-        const configPath = await this.getConfigPath();
-        try {
-            const str = await Neutralino.filesystem.readFile(configPath);
-            AppData = await SecretVault.unsealConfig(JSON.parse(str));
-            return;
-        } catch (error) { }
-
         if (window.NL_OS === 'Windows') {
             try {
-                const res = await Neutralino.os.execCommand(`reg query "${REG_PATH}" /v ${REG_KEY}`);
-                if (res.exitCode === 0) {
-                    const match = res.stdOut.match(new RegExp(`${REG_KEY}\\s+REG_SZ\\s+(.+)`));
-                    if (match && match[1]) {
-                        const raw = JSON.parse(Base64Util.decode(match[1].trim()));
-                        AppData = await SecretVault.unsealConfig(raw);
-                        try {
-                            const sealed = await SecretVault.sealConfig(AppData);
-                            await Neutralino.filesystem.writeFile(configPath, JSON.stringify(sealed, null, 2));
-                        } catch (error) {
-                            void Logger.warn('迁移注册表配置到文件失败', { module: 'config', action: 'migrate' }, error);
-                        }
-                        return;
-                    }
+                const stored = await SecretVault.callBackend('registry-read', '');
+                if (stored) {
+                    const raw = JSON.parse(Base64Util.decode(stored));
+                    AppData = await SecretVault.unsealConfig(raw);
+                    await this.removeLegacyConfigFiles();
+                    return;
                 }
-            } catch (e) { }
-        }
-        try {
-            const str = await Neutralino.filesystem.readFile('config.json');
-            const raw = JSON.parse(str);
-            AppData = await SecretVault.unsealConfig(raw);
-            await this.saveToRegistry(AppData);
-        } catch (e) {
+            } catch (error) { }
+
+            try {
+                const configPath = await Neutralino.filesystem.getJoinedPath(window.NL_DATAPATH, 'config.json');
+                const str = await Neutralino.filesystem.readFile(configPath);
+                const raw = JSON.parse(str);
+                AppData = await SecretVault.unsealConfig(raw);
+                await this.saveToRegistry(AppData);
+                await this.removeLegacyConfigFiles();
+                return;
+            } catch (error) { }
+
             AppData = { weather: { jwtConfig: {} }, courses: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] } };
+            return;
+        }
+
+        try {
+            const str = localStorage.getItem('classbroom.config');
+            if (str) AppData = await SecretVault.unsealConfig(JSON.parse(str));
+            else AppData = { weather: { jwtConfig: {} }, courses: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] } };
+        } catch (error) {
+            AppData = { weather: { jwtConfig: {} }, courses: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] } };
+        }
+    },
+    async removeLegacyConfigFiles() {
+        const paths = ['config.json'];
+        try { paths.push(await Neutralino.filesystem.getJoinedPath(window.NL_DATAPATH, 'config.json')); } catch (error) { }
+        for (const path of [...new Set(paths)]) {
+            try { await Neutralino.filesystem.remove(path); } catch (error) { }
         }
     },
     async getDownloadDir() {
@@ -660,18 +659,23 @@ const Store = {
     async saveToRegistry(data) {
         const sealed = await SecretVault.sealConfig(data);
         const serialized = JSON.stringify(sealed, null, 2);
-        const configPath = await this.getConfigPath();
-        await Neutralino.filesystem.writeFile(configPath, serialized);
         if (window.NL_OS !== 'Windows') {
+            localStorage.setItem('classbroom.config', serialized);
             return;
         }
         const b64Str = Base64Util.encode(serialized);
-        if (b64Str.length > 15000) return;
+        const result = await SecretVault.callBackend('registry-write', b64Str);
+        if (result !== 'ok') {
+            throw new Error('写入注册表配置失败');
+        }
+        await this.removeLegacyConfigFiles();
+    },
+    async getConfigSignature() {
+        if (window.NL_OS !== 'Windows') return localStorage.getItem('classbroom.config');
         try {
-            const res = await Neutralino.os.execCommand(`reg add "${REG_PATH}" /v ${REG_KEY} /t REG_SZ /d "${b64Str}" /f`);
-            if (res.exitCode !== 0) void Logger.warn('注册表兼容镜像写入失败，配置文件已保存', { module: 'config', action: 'registry-mirror' });
+            return await SecretVault.callBackend('registry-read', '') || null;
         } catch (error) {
-            void Logger.warn('注册表兼容镜像写入失败，配置文件已保存', { module: 'config', action: 'registry-mirror' }, error);
+            return null;
         }
     },
     getWeatherConfig() { return AppData.weather || {}; },
@@ -728,80 +732,29 @@ const Startup = {
         throw new Error(`当前平台不支持开机自启: ${window.NL_OS}`);
     },
     async setWindows(enabled) {
-        const runKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
-
+        const runKey = 'Registry::HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
         if (!enabled) {
-            const existing = await Neutralino.os.execCommand(`reg query "${runKey}" /v ClassBroom`);
-            if (existing.exitCode === 0) {
-                const removed = await Neutralino.os.execCommand(`reg delete "${runKey}" /v ClassBroom /f`);
-                if (removed.exitCode !== 0) {
-                    void Logger.warn('删除注册表启动项失败', { module: 'startup', action: 'set-windows' }, new Error(removed.stdErr || removed.stdOut));
-                }
-            }
-            try {
-                const scriptPath = await this.getWindowsStartupShortcutPath();
-                for (const suffix of ['.cmd', '.bat']) {
-                    await Neutralino.filesystem.remove(scriptPath.replace(/\.cmd$/i, '') + suffix);
-                }
-            } catch (error) {
-                void Logger.warn('清理启动文件夹脚本跳过', { module: 'startup', action: 'set-windows' }, error);
-            }
+            const escapedKey = escapePowerShellSingleQuoted(runKey);
+            const script = `$p = '${escapedKey}'; New-Item -Path $p -Force | Out-Null; Remove-ItemProperty -LiteralPath $p -Name 'ClassBroom' -ErrorAction SilentlyContinue`;
+            const result = await Neutralino.os.execCommand(`powershell.exe -NoProfile -NonInteractive -Command "${script}"`);
+            if (result.exitCode !== 0) throw new Error(result.stdErr || result.stdOut || '删除 Windows 启动项失败');
             return;
         }
 
         const executablePath = await this.getExecutablePath();
-
-        try {
-            await this.writeRegistryRunEntry(executablePath);
-            return;
-        } catch (error) {
-            void Logger.warn('注册表写入开机自启失败，改用启动文件夹', { module: 'startup', action: 'set-windows' }, error);
-        }
-
-        const scriptPath = await this.getWindowsStartupShortcutPath();
-        await this.writeWindowsStartupScript(scriptPath, executablePath);
+        await this.writeRegistryRunEntry(executablePath);
     },
     async writeRegistryRunEntry(executablePath) {
-        const runKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
-        const result = await Neutralino.os.execCommand(`reg add "${runKey}" /v ClassBroom /t REG_SZ /d "${executablePath}" /f`);
+        const runKey = 'Registry::HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+        const escapedKey = escapePowerShellSingleQuoted(runKey);
+        const escapedPath = escapePowerShellSingleQuoted(`"${executablePath}"`);
+        const script = `$p = '${escapedKey}'; New-Item -Path $p -Force | Out-Null; Set-ItemProperty -LiteralPath $p -Name 'ClassBroom' -Value '${escapedPath}' -Type String`;
+        const result = await Neutralino.os.execCommand(`powershell.exe -NoProfile -NonInteractive -Command "${script}"`);
         if (result.exitCode !== 0) {
             throw new Error(result.stdErr || result.stdOut || '写入 Windows 启动项失败');
         }
     },
-    async getWindowsStartupFolder() {
-        const candidates = [];
-        for (const key of ['APPDATA', 'USERPROFILE']) {
-            try {
-                const value = await Neutralino.os.getEnv(key);
-                if (value) candidates.push(value);
-            } catch (error) { }
-        }
-        for (const base of candidates) {
-            try {
-                return await Neutralino.filesystem.getJoinedPath(base, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
-            } catch (error) { }
-        }
-        if (candidates.length) {
-            try {
-                return await Neutralino.filesystem.getJoinedPath(candidates[candidates.length - 1], 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
-            } catch (error) { }
-        }
-        throw new Error('无法获取 Windows 启动文件夹路径');
-    },
-    async getWindowsStartupShortcutPath() {
-        const folder = await this.getWindowsStartupFolder();
-        return await Neutralino.filesystem.getJoinedPath(folder, 'ClassBroom.cmd');
-    },
-    async writeWindowsStartupScript(scriptPath, executablePath) {
-        const escapedPath = `"${executablePath}"`;
-        const content = `@echo off\nstart "" ${escapedPath}\n`;
-        const parts = scriptPath.split(/[\\/]/);
-        parts.pop();
-        try {
-            await Neutralino.filesystem.createDirectory(parts.join('\\'));
-        } catch (error) { }
-        await Neutralino.filesystem.writeFile(scriptPath, content);
-    },
+
     async setMacOS(enabled) {
         const home = await this.getHomePath();
         const agentDirectory = await Neutralino.filesystem.getJoinedPath(home, 'Library', 'LaunchAgents');
@@ -904,7 +857,11 @@ const API = {
         let warning = null;
         if (alerts.ok) {
             const data = await alerts.json();
-            const latest = (data.alerts || []).find(item => !Weather.shouldIgnoreWarning(item?.eventType?.name || item?.headline));
+            const latest = (data.alerts || []).find(
+                item => !UI.shouldIgnoreWarning(
+                    item?.eventType?.name || item?.headline
+                )
+            );
             if (!data.metadata?.zeroResult && latest) {
                 warning = { hasWarning: true, event: latest.eventType?.name || '预警', headline: latest.headline || '', severity: latest.severity || 'unknown', color: latest.color?.code || 'unknown' };
             }
@@ -937,7 +894,11 @@ const API = {
         const data = await this.fetchJson(`https://api.weatherapi.com/v1/forecast.json?${params}`);
         const current = data.current || {};
         const wind = windSpeedText(current.wind_kph, 'km/h');
-        const alert = (data.alerts?.alert || []).find(item => !Weather.shouldIgnoreWarning(item?.event || item?.headline));
+        const alert = (data.alerts?.alert || []).find(
+            item => !UI.shouldIgnoreWarning(
+                item?.event || item?.headline
+            )
+        );
         const warning = alert ? { hasWarning: true, event: alert.event || alert.headline || '预警', headline: alert.headline || alert.desc || '', severity: alert.severity || 'unknown', color: 'unknown' } : null;
         return { weather: { temp: Number.isFinite(Number(current.temp_c)) ? `${Math.round(current.temp_c)}°` : '--°', desc: current.condition?.text || '未知', wind }, warning };
     },
@@ -3962,7 +3923,7 @@ const UI = {
                 await this.positionWindow(targetSize, top);
                 return;
             }
-            const duration = 180;
+            const duration = 100;
             const startTs = performance.now();
             const ease = (t) => 1 - Math.pow(1 - t, 3);
             let lastW = startW;
@@ -4298,7 +4259,7 @@ const UI = {
                 throw new Error(`显示方案主题无效：${profile.name}`);
             }
             if (profile.customBottomText !== undefined && typeof profile.customBottomText !== 'string') {
-                throw new Error(`显示方案底部信息必须是文本：${profile.name}`);
+                throw new Error(`显示方案自定义信息必须是文本：${profile.name}`);
             }
             for (const field of ['showWeather', 'showTimeline', 'showClock', 'showCourseTime', 'showBottomText', 'showClockSeconds', 'showNetwork', 'showVolume']) {
                 if (profile[field] !== undefined && typeof profile[field] !== 'boolean') {
@@ -4413,7 +4374,7 @@ const UI = {
             item('显示课表', config?.showTimeline === false ? '已隐藏' : '显示'),
             item('显示时钟', config?.showClock === true ? '显示' : '隐藏'),
             item('课程时间', config?.showCourseTime === false ? '已隐藏' : '显示'),
-            item('显示底部信息', config?.showBottomText === false ? '已隐藏' : '显示'),
+            item('显示自定义信息', config?.showBottomText === false ? '已隐藏' : '显示'),
             item('显示时钟秒数', config?.showClockSeconds === false ? '关闭' : '开启'),
             item('倒计时名称', config?.countdownName),
                 item('目标日期', CustomDatePicker.formatDate(config?.countdownDate))
@@ -5458,10 +5419,6 @@ const UI = {
         const hasPending = save && this.hasPendingSettings();
         if (hasPending && !await this.collectSettingsForm()) return;
 
-        if (hasPending) {
-            const overlay = document.getElementById('settings-save-overlay');
-            if (overlay) overlay.hidden = false;
-        }
         this.unmountSettingsPanel();
         this.applyUiScale(AppData.uiScale);
         await this.applyAlwaysOnTop(AppData.settingsAlwaysOnTop === true ? true : AppData.alwaysOnTop);
@@ -5471,6 +5428,8 @@ const UI = {
         if (!silent) this.scheduleFitWindow(200);
 
         if (hasPending) {
+            const overlay = document.getElementById('settings-save-overlay');
+            if (overlay) overlay.hidden = false;
             void this.persistSettings({ trigger: 'save-button', close: false }).then((autoStartError) => {
                 if (autoStartError) void Dialog.alert(`其余配置已保存。\n${autoStartError.message || autoStartError}`, '开机自启设置失败', 'warning');
             }).catch((error) => {
@@ -5583,16 +5542,17 @@ const UI = {
                 void Logger.warn('保存前补存天气字段失败', { module: 'config', action: 'cache-before-save' }, error);
             }
         }
-        if (EditData.autoStart !== (AppData.autoStart === true)) {
-            try {
-                await Startup.setEnabled(EditData.autoStart);
-            } catch (error) {
+        const startupTask = EditData.autoStart !== (AppData.autoStart === true)
+            ? Startup.setEnabled(EditData.autoStart).catch((error) => {
                 autoStartError = error;
                 void Logger.error('开机自启设置失败', { module: 'startup', action: 'save' }, error);
-            }
-        }
+            })
+            : Promise.resolve();
         await Logger.measure('设置保存', async () => {
-            await Store.saveToRegistry(EditData);
+            await Promise.all([
+                startupTask,
+                (async () => {
+                    await Store.saveToRegistry(EditData);
             AppData = JSON.parse(JSON.stringify(EditData));
             App.scheduleLaunchTime();
             mainWindowHeightPercent = normalizeMainHeightPercent(AppData.mainHeightPercent);
@@ -5617,6 +5577,8 @@ const UI = {
             await this.applyAlwaysOnTop(settingsOpenNow
                 ? (AppData.settingsAlwaysOnTop === true || AppData.alwaysOnTop === true)
                 : AppData.alwaysOnTop);
+                })()
+            ]);
         }, {
             module: 'config',
             action: 'save',
@@ -5722,14 +5684,21 @@ const UI = {
     
     async saveSettings({ close = true } = {}) {
         if (!await this.collectSettingsForm()) return;
+        if (close && WINDOW_MODE === 'main') {
+            await this.closeSettings({ save: false });
+        }
+        const overlay = close ? document.getElementById('settings-save-overlay') : null;
+        if (overlay) overlay.hidden = false;
         try {
-            const autoStartError = await this.persistSettings({ trigger: close ? 'save-button' : 'apply-button', close });
+            const autoStartError = await this.persistSettings({ trigger: close ? 'save-button' : 'apply-button', close: false });
             if (autoStartError) {
                 await Dialog.alert(`其余配置已保存。\n${autoStartError.message || autoStartError}`, '开机自启设置失败', 'warning');
             }
         } catch (error) {
             void Logger.error('设置保存失败', { module: 'config', action: 'save' }, error);
             await Dialog.alert(`保存失败，请检查内容！\n${error.message}`, '保存失败', 'danger');
+        } finally {
+            if (overlay) overlay.hidden = true;
         }
     },
 
@@ -6890,12 +6859,7 @@ const App = {
         return false;
     },
     async getConfigSignature() {
-        try {
-            const stats = await Neutralino.filesystem.getStats(await Store.getConfigPath());
-            return `${stats.modifiedAt || 0}:${stats.size || 0}`;
-        } catch (error) {
-            return null;
-        }
+        return await Store.getConfigSignature();
     },
     async reloadConfigIfChanged(force = false) {
         if (this.reloadingConfig) return;

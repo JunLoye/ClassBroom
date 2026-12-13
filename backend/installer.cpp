@@ -90,7 +90,21 @@ std::wstring getModulePath() {
     return path;
 }
 
+std::wstring getExistingInstallDirectory() {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, UNINSTALL_KEY, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) return {};
+    wchar_t location[MAX_PATH * 4] = {};
+    DWORD size = sizeof(location);
+    DWORD type = 0;
+    const LONG result = RegQueryValueExW(key, L"InstallLocation", nullptr, &type, reinterpret_cast<BYTE*>(location), &size);
+    RegCloseKey(key);
+    if (result == ERROR_SUCCESS && type == REG_SZ && location[0]) return location;
+    return {};
+}
+
 std::wstring getDefaultInstallDirectory() {
+    const std::wstring existing = getExistingInstallDirectory();
+    if (!existing.empty()) return existing;
     PWSTR programFiles = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, nullptr, &programFiles))) {
         return L"C:\\Program Files\\ClassBroom";
@@ -365,17 +379,22 @@ void setCompatMode(const fs::path& executable, bool enabled) {
     }
 }
 
-void createShortcut(const fs::path& shortcutPath, const fs::path& targetPath, const fs::path& iconPath) {
+bool createShortcut(const fs::path& shortcutPath, const fs::path& targetPath, const fs::path& iconPath) {
+    fs::create_directories(shortcutPath.parent_path());
     IShellLinkW* shellLink = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&shellLink)))) return;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&shellLink)))) return false;
     shellLink->SetPath(targetPath.c_str());
+    shellLink->SetDescription(L"启动 ClassBroom");
+    shellLink->SetWorkingDirectory(targetPath.parent_path().c_str());
     shellLink->SetIconLocation(iconPath.c_str(), 0);
     IPersistFile* persistFile = nullptr;
+    bool created = false;
     if (SUCCEEDED(shellLink->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&persistFile)))) {
-        persistFile->Save(shortcutPath.c_str(), TRUE);
+        created = SUCCEEDED(persistFile->Save(shortcutPath.c_str(), TRUE));
         persistFile->Release();
     }
     shellLink->Release();
+    return created;
 }
 
 void registerUninstaller(const fs::path& destination, const std::wstring& version) {
@@ -470,13 +489,26 @@ void installFiles(const fs::path& destination, bool makeDesktopShortcut) {
         const fs::path menuDirectory = fs::path(programs) / APP_NAME;
         CoTaskMemFree(programs);
         fs::create_directories(menuDirectory);
-        createShortcut(menuDirectory / L"ClassBroom.lnk", applicationPath, destination / L"app.ico");
-        createShortcut(menuDirectory / L"Uninstall ClassBroom.lnk", destination / UNINSTALL_EXE, destination / L"app.ico");
+        if (!createShortcut(menuDirectory / L"ClassBroom.lnk", applicationPath, destination / L"app.ico")) {
+            throw std::runtime_error("Unable to create the Start menu shortcut.");
+        }
+        if (!createShortcut(menuDirectory / L"Uninstall ClassBroom.lnk", destination / UNINSTALL_EXE, destination / L"app.ico")) {
+            throw std::runtime_error("Unable to create the uninstall shortcut.");
+        }
     }
     if (makeDesktopShortcut) {
         PWSTR desktop = nullptr;
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, KF_FLAG_DEFAULT, nullptr, &desktop))) {
-            createShortcut(fs::path(desktop) / L"ClassBroom.lnk", applicationPath, destination / L"app.ico");
+            if (!createShortcut(fs::path(desktop) / L"ClassBroom.lnk", applicationPath, destination / L"app.ico")) {
+                CoTaskMemFree(desktop);
+                throw std::runtime_error("Unable to create the desktop shortcut.");
+            }
+            CoTaskMemFree(desktop);
+        }
+    } else {
+        PWSTR desktop = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, KF_FLAG_DEFAULT, nullptr, &desktop))) {
+            fs::remove(fs::path(desktop) / L"ClassBroom.lnk");
             CoTaskMemFree(desktop);
         }
     }
@@ -484,10 +516,26 @@ void installFiles(const fs::path& destination, bool makeDesktopShortcut) {
 
 void uninstallApplication(bool quiet) {
     const fs::path currentPath = getModulePath();
-    const fs::path destination = currentPath.parent_path();
+    fs::path destination = currentPath.parent_path();
+    HKEY uninstallKey = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, UNINSTALL_KEY, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &uninstallKey) == ERROR_SUCCESS) {
+        wchar_t location[MAX_PATH * 4] = {};
+        DWORD size = sizeof(location);
+        DWORD type = 0;
+        if (RegQueryValueExW(uninstallKey, L"InstallLocation", nullptr, &type, reinterpret_cast<BYTE*>(location), &size) == ERROR_SUCCESS && type == REG_SZ && location[0]) {
+            destination = location;
+        }
+        RegCloseKey(uninstallKey);
+    }
     if (!quiet && MessageBoxW(nullptr, L"确定要卸载 ClassBroom 吗？", L"卸载 ClassBroom", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
 
+    closeRunningProcesses(APP_EXE);
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, UNINSTALL_KEY);
+    HKEY runKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &runKey) == ERROR_SUCCESS) {
+        RegDeleteValueW(runKey, L"ClassBroom");
+        RegCloseKey(runKey);
+    }
     const fs::path applicationPath = destination / APP_EXE;
     setCompatMode(applicationPath, false);
     PWSTR programs = nullptr;
@@ -1075,6 +1123,7 @@ int wmain(int argumentCount, wchar_t* arguments[]) {
 #else
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) SetProcessDPIAware();
+    OleInitialize(nullptr);
     int argumentCount = 0;
     LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argumentCount);
     if (!arguments) return 1;
@@ -1098,6 +1147,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         result = 1;
     }
     LocalFree(arguments);
+    OleUninitialize();
     return result;
 }
 #endif

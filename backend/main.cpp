@@ -10,6 +10,7 @@
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "crypt32.lib")
+#pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "shell32.lib")
 
 #pragma comment(linker, "/SUBSYSTEM:WINDOWS")
@@ -151,6 +152,67 @@ int RunCrypto(const std::string& mode) {
     return 0;
 }
 
+int RunRegistry(const std::string& mode) {
+    const wchar_t* keyPath = L"Software\\ClassBroom";
+    const wchar_t* valueName = L"ConfigData";
+    if (mode == "registry-read") {
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, keyPath, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
+            std::cout << R"({"error":"注册表键不存在"})" << std::endl;
+            return 0;
+        }
+        DWORD type = 0;
+        DWORD size = 0;
+        LONG result = RegQueryValueExW(key, valueName, nullptr, &type, nullptr, &size);
+        if (result != ERROR_SUCCESS || type != REG_SZ || size == 0) {
+            RegCloseKey(key);
+            std::cout << R"({"error":"注册表值不存在或类型无效"})" << std::endl;
+            return 0;
+        }
+        std::wstring value(size / sizeof(wchar_t) + 1, L'\0');
+        result = RegQueryValueExW(key, valueName, nullptr, &type, reinterpret_cast<BYTE*>(value.data()), &size);
+        RegCloseKey(key);
+        if (result != ERROR_SUCCESS) {
+            std::cout << R"({"error":"读取注册表失败"})" << std::endl;
+            return 0;
+        }
+        while (!value.empty() && value.back() == L'\0') value.pop_back();
+        const std::string utf8 = [&]() {
+            if (value.empty()) return std::string();
+            int bytes = WideCharToMultiByte(CP_UTF8, 0, value.c_str(), -1, nullptr, 0, nullptr, nullptr);
+            if (bytes <= 0) return std::string();
+            std::string output(bytes - 1, '\0');
+            WideCharToMultiByte(CP_UTF8, 0, value.c_str(), -1, output.data(), bytes - 1, nullptr, nullptr);
+            return output;
+        }();
+        if (utf8.empty()) std::cout << R"({"error":"读取注册表数据为空"})" << std::endl;
+        else std::cout << "{\"data\":" << "\"" << JsonEscape(utf8) << "\"}" << std::endl;
+        return 0;
+    }
+
+    std::string input((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
+    while (!input.empty() && (input.back() == '\n' || input.back() == '\r')) input.pop_back();
+    if (mode != "registry-write" || input.empty()) {
+        std::cout << R"({"error":"注册表写入参数无效"})" << std::endl;
+        return 0;
+    }
+    HKEY key = nullptr;
+    LONG result = RegCreateKeyExW(HKEY_CURRENT_USER, keyPath, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr);
+    if (result != ERROR_SUCCESS) {
+        std::cout << "{\"error\":" << "\"创建注册表键失败（错误 " << result << "）\"}" << std::endl;
+        return 0;
+    }
+    std::wstring value = StringToWString(input);
+    result = RegSetValueExW(key, valueName, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()), static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(key);
+    if (result != ERROR_SUCCESS) {
+        std::cout << "{\"error\":" << "\"写入注册表值失败（错误 " << result << "）\"}" << std::endl;
+        return 0;
+    }
+    std::cout << R"({"data":"ok"})" << std::endl;
+    return 0;
+}
+
 int RunElevate() {
     wchar_t exePath[MAX_PATH] = { 0 };
     GetModuleFileNameW(nullptr, exePath, MAX_PATH);
@@ -182,6 +244,7 @@ int main(int argc, char* argv[]) {
         if (argc >= 2) {
             std::string command = argv[1];
             if (command == "encrypt" || command == "decrypt") return RunCrypto(command);
+            if (command == "registry-read" || command == "registry-write") return RunRegistry(command);
             if (command == "elevate") return RunElevate();
         }
 
