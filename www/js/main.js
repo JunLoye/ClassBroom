@@ -1,4 +1,68 @@
 ﻿Neutralino.init();
+
+const BOOT_STARTED_AT = Date.now();
+const writeBootLog = async (message, error = null, context = {}) => {
+    try {
+        const dataPath = typeof window.NL_DATAPATH === 'string' ? window.NL_DATAPATH : '';
+        if (!dataPath) return;
+        const logPath = await Neutralino.filesystem.getJoinedPath(dataPath, 'classbroom.log');
+        const record = {
+            timestamp: new Date().toISOString(),
+            level: error ? 'ERROR' : 'INFO',
+            message,
+            module: 'lifecycle',
+            action: 'bootstrap',
+            context: {
+                os: window.NL_OS || null,
+                appVersion: window.NL_APPVERSION || null,
+                dataPath,
+                elapsedMs: Date.now() - BOOT_STARTED_AT,
+                ...context
+            },
+            error: error ? {
+                name: error.name || 'Error',
+                message: error.message || String(error),
+                stack: error.stack || null
+            } : null
+        };
+        await Neutralino.filesystem.appendFile(logPath, `${JSON.stringify(record)}\n`);
+    } catch (logError) {
+        console.error('启动探针日志写入失败:', logError);
+    }
+};
+
+window.addEventListener('error', (event) => {
+    void writeBootLog('启动阶段捕获页面错误', event.error || new Error(event.message), {
+        filename: event.filename,
+        line: event.lineno,
+        column: event.colno
+    });
+});
+window.addEventListener('unhandledrejection', (event) => {
+    const error = event.reason instanceof Error ? event.reason : new Error(String(event.reason));
+    void writeBootLog('启动阶段捕获未处理异常', error);
+});
+void writeBootLog('主脚本已加载', null, {
+    href: window.location.href,
+    windowMode: new URLSearchParams(window.location.search).get('window') || 'main'
+});
+
+let bootLogRetryCount = 0;
+const bootLogRetry = setInterval(() => {
+    bootLogRetryCount += 1;
+    void writeBootLog('启动探针重试', null, { attempt: bootLogRetryCount });
+    if (bootLogRetryCount >= 10) clearInterval(bootLogRetry);
+}, 500);
+
+setTimeout(() => {
+    if (!document.documentElement.classList.contains('ui-booting')) return;
+    document.documentElement.classList.remove('ui-booting');
+    void writeBootLog('启动兜底：解除启动隐藏状态');
+    void Neutralino.window.show().catch((error) => {
+        void writeBootLog('启动兜底：窗口显示失败', error);
+    });
+}, 5000);
+
 window.addEventListener('contextmenu', e => e.preventDefault());
 
 const WINDOW_PARAMS = new URLSearchParams(window.location.search);
@@ -504,6 +568,7 @@ const SecretVault = {
 const Logger = {
     logPath: null,
     archivePath: null,
+    initialized: false,
     queue: Promise.resolve(),
     sessionId: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     maxLogBytes: 2 * 1024 * 1024,
@@ -517,18 +582,26 @@ const Logger = {
         return (this.levels[level] || 0) >= (this.levels[this.minLevel] || 0);
     },
     async init() {
+        if (this.initialized) return;
         try {
             this.logPath = await Neutralino.filesystem.getJoinedPath(window.NL_DATAPATH, 'classbroom.log');
             this.archivePath = await Neutralino.filesystem.getJoinedPath(window.NL_DATAPATH, 'classbroom.previous.log');
             await this.rotateIfNeeded();
-            await this.info('应用启动', {
+            this.initialized = true;
+            await this.startupInfo('应用启动', {
                 module: 'lifecycle',
-                os: window.NL_OS,
-                platform: navigator.platform,
-                appVersion: window.NL_APPVERSION,
-                resourcesPath: window.NL_PATH,
-                dataPath: window.NL_DATAPATH,
-                userAgent: navigator.userAgent
+                action: 'startup-begin',
+                context: {
+                    os: window.NL_OS,
+                    platform: navigator.platform,
+                    appVersion: window.NL_APPVERSION,
+                    resourcesPath: window.NL_PATH,
+                    dataPath: window.NL_DATAPATH,
+                    cwd: window.NL_CWD,
+                    args: Array.isArray(window.NL_ARGS) ? window.NL_ARGS : [],
+                    windowMode: WINDOW_MODE,
+                    userAgent: navigator.userAgent
+                }
             });
         } catch (error) {
             console.error('日志系统初始化失败:', error);
@@ -552,8 +625,8 @@ const Logger = {
         const sensitiveKeys = /private.?key|api.?key|pin.?verifier|password|token|secret|credential|apihost|location|^sub$|^iss$|^kid$/i;
         return JSON.parse(JSON.stringify(value, (key, item) => sensitiveKeys.test(key) ? '[REDACTED]' : item));
     },
-    async write(level, message, context = {}, error = null) {
-        if (!this.shouldLog(level)) return;
+    async write(level, message, context = {}, error = null, force = false) {
+        if (!force && !this.shouldLog(level)) return;
         const timestamp = new Date().toISOString();
         const record = {
             timestamp,
@@ -597,7 +670,9 @@ const Logger = {
     },
     info(message, context = {}) { return this.write('INFO', message, context); },
     warn(message, context = {}, error = null) { return this.write('WARN', message, context, error); },
-    error(message, context = {}, error = null) { return this.write('ERROR', message, context, error); }
+    error(message, context = {}, error = null) { return this.write('ERROR', message, context, error); },
+    startupInfo(message, context = {}) { return this.write('INFO', message, context, null, true); },
+    startupError(message, context = {}, error = null) { return this.write('ERROR', message, context, error, true); }
 };
 
 window.addEventListener('error', (event) => {
@@ -2421,6 +2496,18 @@ const UI = {
         inputFullTempToggle: document.getElementById('input-full-temp-toggle'),
         btnCourseMore: document.getElementById('btn-course-more'),
         courseMorePanel: document.getElementById('course-more-panel'),
+        btnTemporaryCourses: document.getElementById('btn-temporary-courses'),
+        temporaryCourseView: document.getElementById('temporary-course-view'),
+        btnTemporaryBack: document.getElementById('btn-temporary-back'),
+        btnTemporaryPrev: document.getElementById('btn-temporary-prev'),
+        btnTemporaryNext: document.getElementById('btn-temporary-next'),
+        inputTemporaryDate: document.getElementById('input-temporary-date'),
+        temporaryCourseDateLabel: document.getElementById('temporary-course-date-label'),
+        btnTemporaryFull: document.getElementById('btn-temporary-full'),
+        btnTemporarySingle: document.getElementById('btn-temporary-single'),
+        temporaryCourseList: document.getElementById('temporary-course-list'),
+        btnTemporaryClear: document.getElementById('btn-temporary-clear'),
+        btnTemporaryAdd: document.getElementById('btn-temporary-add'),
 
         cycleWeekCount: document.getElementById('input-cycle-week-count'),
         cycleStartDate: document.getElementById('input-cycle-start-date'),
@@ -2483,6 +2570,17 @@ const UI = {
         this.el.btnSettings.addEventListener('click', () => this.openSettingsPanel());
         this.el.btnCloseSettings?.addEventListener('click', () => this.closeSettings());
         this.el.btnCourseMore?.addEventListener('click', () => this.toggleCourseMore());
+        this.el.btnTemporaryCourses?.addEventListener('click', () => this.enterTemporaryCourseView());
+        this.el.btnTemporaryBack?.addEventListener('click', () => this.exitTemporaryCourseView());
+        this.el.btnTemporaryPrev?.addEventListener('click', () => this.shiftTemporaryDate(-1));
+        this.el.btnTemporaryNext?.addEventListener('click', () => this.shiftTemporaryDate(1));
+        this.el.inputTemporaryDate?.addEventListener('change', () => {
+            if (this.el.inputTemporaryDate.value) this.setTemporaryDate(this.el.inputTemporaryDate.value);
+        });
+        this.el.btnTemporaryFull?.addEventListener('click', () => this.setTemporaryMode('full'));
+        this.el.btnTemporarySingle?.addEventListener('click', () => this.setTemporaryMode('single'));
+        this.el.btnTemporaryClear?.addEventListener('click', () => this.clearTemporaryCourse());
+        this.el.btnTemporaryAdd?.addEventListener('click', () => this.addTemporaryCourse());
         this.el.btnImportConfig.addEventListener('click', () => {
             this.importConfig();
         });
@@ -3693,7 +3791,13 @@ const UI = {
         const parts = this.measureBlockWidths(extra);
         const total = parts.widths.reduce((sum, width) => sum + width, 0);
         const content = total + parts.gap + parts.padding * 2;
-        return Math.ceil(content * parts.scale + VIEW_INSET * 2);
+        const measuredWidth = Math.ceil(content * parts.scale + VIEW_INSET * 2);
+        const configuredWidth = DisplaySettings.normalizeWindowWidth(
+            AppData.mainWindowWidth,
+            DEFAULT_MAIN_WINDOW_WIDTH,
+            APP_CONFIG.maxWindowWidth
+        );
+        return Math.min(APP_CONFIG.maxWindowWidth, Math.max(configuredWidth, measuredWidth));
     },
 
     async applyContentWidth() {
@@ -5734,6 +5838,192 @@ const UI = {
         UI.applyTheme(this.previewedProfileTheme);
     },
 
+    temporaryModeActive: false,
+    temporaryDate: '',
+    temporaryMode: 'full',
+    temporarySelectedIndex: null,
+
+    enterTemporaryCourseView() {
+        if (!EditData.courseOverrides || typeof EditData.courseOverrides !== 'object') EditData.courseOverrides = {};
+        this.temporaryModeActive = true;
+        const today = Schedule.getDateKey(new Date());
+        const date = EditData.courseOverrides[today] ? today : Schedule.getDateKey(new Date());
+        this.setTemporaryDate(date);
+        this.el.viewMain?.querySelector('#tab-courses')?.classList.add('temporary-mode');
+        if (this.el.btnTemporaryCourses) this.el.btnTemporaryCourses.setAttribute('aria-expanded', 'true');
+        if (this.el.temporaryCourseView) this.el.temporaryCourseView.hidden = false;
+    },
+
+    exitTemporaryCourseView() {
+        this.temporaryModeActive = false;
+        this.temporarySelectedIndex = null;
+        this.el.viewMain?.querySelector('#tab-courses')?.classList.remove('temporary-mode');
+        if (this.el.btnTemporaryCourses) this.el.btnTemporaryCourses.setAttribute('aria-expanded', 'false');
+        if (this.el.temporaryCourseView) this.el.temporaryCourseView.hidden = true;
+        this.renderCourseList();
+    },
+
+    setTemporaryDate(date) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return;
+        this.temporaryDate = date;
+        if (this.el.inputTemporaryDate) {
+            this.el.inputTemporaryDate.value = date;
+            CustomDatePicker.syncAll();
+        }
+        const existing = EditData.courseOverrides?.[date];
+        this.temporaryMode = existing?.mode === 'single' ? 'single' : 'full';
+        if (!existing) this.ensureTemporaryOverride(this.temporaryMode);
+        this.renderTemporaryCourseView();
+    },
+
+    shiftTemporaryDate(offset) {
+        if (!this.temporaryDate) this.temporaryDate = Schedule.getDateKey(new Date());
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(this.temporaryDate)) return;
+        const [year, month, day] = this.temporaryDate.split('-').map(Number);
+        const date = new Date(year, month - 1, day);
+        date.setDate(date.getDate() + offset);
+        this.setTemporaryDate(Schedule.getDateKey(date));
+    },
+
+    ensureTemporaryOverride(mode = this.temporaryMode) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(this.temporaryDate)) return null;
+        if (!EditData.courseOverrides || typeof EditData.courseOverrides !== 'object') EditData.courseOverrides = {};
+        const resolved = Schedule.resolveCourses(this.temporaryDate, { ...EditData, courseOverrides: {} });
+        const existing = EditData.courseOverrides[this.temporaryDate];
+        if (!existing) {
+            const override = CourseOverride.ensure(EditData.courseOverrides, this.temporaryDate, resolved, mode);
+            override.mode = mode;
+            override.courses = JSON.parse(JSON.stringify(resolved.courses || []));
+            override.courses.forEach((course) => { delete course.overridden; });
+            return override;
+        }
+        if (existing.mode === mode) return existing;
+        existing.mode = mode;
+        existing.courses = JSON.parse(JSON.stringify(resolved.courses || []));
+        existing.courses.forEach((course) => { delete course.overridden; });
+        return existing;
+    },
+
+    setTemporaryMode(mode) {
+        if (!['full', 'single'].includes(mode)) return;
+        this.temporaryMode = mode;
+        this.temporarySelectedIndex = null;
+        const override = this.ensureTemporaryOverride(mode);
+        if (mode === 'full') override?.courses?.forEach((course) => { delete course.overridden; });
+        this.markSettingsDirty();
+        this.renderTemporaryCourseView();
+    },
+
+    clearTemporaryCourse() {
+        if (!this.temporaryDate) return;
+        CourseOverride.remove(EditData.courseOverrides, this.temporaryDate);
+        this.temporarySelectedIndex = null;
+        this.markSettingsDirty();
+        this.renderTemporaryCourseView();
+    },
+
+    addTemporaryCourse() {
+        const override = this.ensureTemporaryOverride(this.temporaryMode);
+        if (!override) return;
+        override.courses.push({ start: '08:00', end: '08:45', course: '' });
+        if (this.temporaryMode === 'single') override.courses[override.courses.length - 1].overridden = true;
+        this.temporarySelectedIndex = override.courses.length - 1;
+        this.markSettingsDirty();
+        this.renderTemporaryCourseView();
+    },
+
+    renderTemporaryCourseView() {
+        if (!this.temporaryModeActive) return;
+        if (this.el.temporaryCourseView) this.el.temporaryCourseView.hidden = false;
+        if (this.el.temporaryCourseDateLabel) {
+            const resolved = Schedule.resolveCourses(this.temporaryDate, { ...EditData, courseOverrides: {} });
+            this.el.temporaryCourseDateLabel.textContent = `${CustomDatePicker.formatDate(this.temporaryDate)} · ${DAY_MAP[resolved.day] || ''}`;
+        }
+        this.el.btnTemporaryFull?.classList.toggle('active', this.temporaryMode === 'full');
+        this.el.btnTemporarySingle?.classList.toggle('active', this.temporaryMode === 'single');
+        this.renderTemporaryCourseList();
+    },
+
+    renderTemporaryCourseList() {
+        const list = this.el.temporaryCourseList;
+        if (!list) return;
+        list.innerHTML = '';
+        const override = EditData.courseOverrides?.[this.temporaryDate];
+        const regular = Schedule.resolveCourses(this.temporaryDate, { ...EditData, courseOverrides: {} }).courses || [];
+        const courses = override?.courses?.length ? override.courses : regular;
+        if (!courses.length) {
+            const empty = document.createElement('div');
+            empty.className = 'course-empty-state';
+            empty.innerHTML = '<b>该日暂无课程</b><span>点击“添加课程”创建临时安排</span>';
+            list.appendChild(empty);
+            return;
+        }
+        courses.forEach((course, index) => {
+            const row = document.createElement('div');
+            row.className = 'course-item';
+            row.classList.toggle('selected', this.temporarySelectedIndex === index);
+            row.dataset.courseIndex = String(index);
+            row.addEventListener('click', () => {
+                if (this.temporarySelectedIndex === index) return;
+                this.temporarySelectedIndex = index;
+                this.renderTemporaryCourseList();
+            });
+            if (this.temporarySelectedIndex === index) {
+                row.appendChild(this.createCourseEditForm(course, index));
+                const timePanel = document.createElement('div');
+                timePanel.className = 'course-time-panel';
+                timePanel.appendChild(this.createCourseTimeRangeEditor(course));
+                row.appendChild(timePanel);
+                if (this.temporaryMode === 'single') {
+                    const switchWrap = document.createElement('div');
+                    switchWrap.className = 'course-editor-switches';
+                    const switchButton = document.createElement('button');
+                    switchButton.type = 'button';
+                    switchButton.className = 'course-override-switch';
+                    switchButton.setAttribute('role', 'switch');
+                    switchButton.setAttribute('aria-checked', course.overridden === true ? 'true' : 'false');
+                    switchButton.append(document.createTextNode('调课'));
+                    switchButton.addEventListener('click', (event) => {
+                        event.stopPropagation();
+                        course.overridden = course.overridden !== true;
+                        switchButton.setAttribute('aria-checked', course.overridden ? 'true' : 'false');
+                        this.markSettingsDirty();
+                    });
+                    switchWrap.appendChild(switchButton);
+                    row.appendChild(switchWrap);
+                }
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'btn-delete';
+                remove.textContent = '×';
+                remove.title = '删除课程';
+                remove.addEventListener('click', (event) => {
+                    event.stopPropagation();
+                    courses.splice(index, 1);
+                    this.temporarySelectedIndex = null;
+                    this.markSettingsDirty();
+                    this.renderTemporaryCourseList();
+                });
+                row.appendChild(remove);
+            } else {
+                const name = document.createElement('span');
+                name.className = 'course-name-summary';
+                name.textContent = `${index + 1}. ${course.course || '未设置课程'}`;
+                const time = document.createElement('span');
+                time.className = 'course-time-summary';
+                time.textContent = `${course.start || '--:--'}–${course.end || '--:--'}`;
+                row.append(name, time);
+                if (course.overridden === true) {
+                    const tag = document.createElement('span');
+                    tag.className = 'course-adjusted-tag';
+                    tag.textContent = '调课';
+                    row.appendChild(tag);
+                }
+            }
+            list.appendChild(row);
+        });
+    },
+
     getSelectedCourseOverride() {
         return EditData.courseOverrides?.[CurrentOverrideDate] || null;
     },
@@ -6261,6 +6551,11 @@ const UI = {
     
     
     applyCourseSubjectChange(courseIndex, course, previous) {
+        if (this.temporaryModeActive && this.temporaryMode === 'single') {
+            course.overridden = true;
+            const override = EditData.courseOverrides?.[this.temporaryDate];
+            if (override?.courses?.[courseIndex]) override.courses[courseIndex].overridden = true;
+        }
         const menu = document.getElementById(`course-subject-menu-${courseIndex}`);
         const trigger = menu?.querySelector('.course-subject-menu-trigger');
         if (trigger) {
@@ -6434,6 +6729,7 @@ const UI = {
             onChange: (nextStart, nextEnd) => {
                 course.start = minutesToTime(nextStart);
                 course.end = minutesToTime(nextEnd);
+                if (this.temporaryModeActive && this.temporaryMode === 'single') course.overridden = true;
                 this.markSettingsDirty();
             }
         });
@@ -6846,17 +7142,7 @@ const App = {
     reloadingConfig: false,
     async ensureElevated() {
         if (window.NL_OS !== 'Windows') return true;
-        const args = Array.isArray(window.NL_ARGS) ? window.NL_ARGS : [];
-        if (args.some((arg) => String(arg).includes(APP_CONFIG.elevatedFlag))) return true;
-        const helper = await SecretVault.relaunchElevated();
-        if (!helper) return true;
-        TrayHost.stop();
-        try {
-            await Neutralino.app.exit(0);
-        } catch (error) {
-            window.close();
-        }
-        return false;
+        return true;
     },
     async getConfigSignature() {
         return await Store.getConfigSignature();
@@ -6941,9 +7227,20 @@ const App = {
     },
     async init() {
         try {
-            if (!(await App.ensureElevated())) return;
             await Logger.init();
+            await Logger.startupInfo('启动阶段：权限与实例检查', { module: 'lifecycle', action: 'startup-access-check' });
+            if (!(await App.ensureElevated())) return;
+            await Logger.startupInfo('启动阶段：配置加载', { module: 'lifecycle', action: 'startup-config-load' });
             await Store.init();
+            await Logger.startupInfo('启动阶段：配置加载完成', {
+                module: 'lifecycle',
+                action: 'startup-config-loaded',
+                context: {
+                    logLevel: AppData.logLevel || 'WARN',
+                    onboardingCompleted: AppData.onboardingCompleted === true,
+                    courseCount: Object.values(AppData.courses || {}).reduce((total, courses) => total + (Array.isArray(courses) ? courses.length : 0), 0)
+                }
+            });
             Logger.setMinLevel(['DEBUG', 'INFO', 'WARN', 'ERROR'].includes(AppData.logLevel) ? AppData.logLevel : 'WARN');
             if (typeof AppData.experimentalCourseAdjust !== 'boolean') AppData.experimentalCourseAdjust = false;
             if (typeof AppData.experimentalAutoClassMode !== 'boolean') AppData.experimentalAutoClassMode = false;
@@ -6951,6 +7248,7 @@ const App = {
             document.documentElement.style.setProperty('--class-progress-height', `${AppData.experimentalClassProgressHeight}px`);
             this.configSignature = await this.getConfigSignature();
             await this.bindChildWindowEvents();
+            await Logger.startupInfo('启动阶段：窗口与托盘初始化', { module: 'lifecycle', action: 'startup-ui-init' });
             mainWindowHeightPercent = normalizeMainHeightPercent(AppData.mainHeightPercent);
             APP_CONFIG.windowSize.width = UI.computeMainWindowWidth();
             APP_CONFIG.windowSize.height = computeMainWindowHeight();
@@ -6962,34 +7260,50 @@ const App = {
             UI.applyActiveDisplayProfile(true);
             await UI.initTray();
             this.trayInitialized = UI.trayBound;
+            await Logger.startupInfo('启动阶段：窗口与托盘初始化完成', {
+                module: 'lifecycle',
+                action: 'startup-ui-ready',
+                context: { trayInitialized: this.trayInitialized, windowWidth: APP_CONFIG.windowSize.width, windowHeight: APP_CONFIG.windowSize.height }
+            });
             this.refreshCourses();
             UI.renderCustomBottomInfo();
             this.startRefreshTimers();
             this.scheduleLaunchTime();
-            this.revealMainWindow();
+            await this.revealMainWindow();
+            await Logger.startupInfo('启动阶段：主窗口显示完成', { module: 'lifecycle', action: 'startup-window-visible', context: { windowVisible: UI.windowVisible === true } });
             void this.refreshWeather();
             void Updater.renderRecentReleases();
             Updater.scheduleStartupCheck();
             if (AppData.onboardingCompleted !== true) {
                 await Onboarding.openWindow();
             }
+            await Logger.startupInfo('启动完成', { module: 'lifecycle', action: 'startup-complete', context: { ready: true } });
+        } catch (error) {
+            try {
+                await Logger.startupError('应用初始化失败', { module: 'lifecycle', action: 'startup-failed' }, error);
+            } catch (logError) { }
+            throw error;
         } finally {
             UI.revealBootView();
         }
     },
 
-    revealMainWindow() {
+    async revealMainWindow() {
         UI.revealBootView();
         if (!this.launchTimeReached()) {
             UI.windowVisible = false;
-            try { void Neutralino.window.hide(); } catch (error) { }
+            try { await Neutralino.window.hide(); } catch (error) { }
             return;
         }
-        if (UI.windowVisible) return;
         UI.windowVisible = true;
         try {
-            void Neutralino.window.show();
-        } catch (error) { }
+            await UI.positionWindow(APP_CONFIG.windowSize, APP_CONFIG.topOffset);
+            await Neutralino.window.show();
+            await UI.applyAlwaysOnTop(AppData.alwaysOnTop);
+            await Neutralino.window.focus();
+        } catch (error) {
+            void Logger.error('显示主窗口失败', { module: 'window', action: 'reveal-main' }, error);
+        }
     },
     refreshCourses() {
         try {
@@ -7079,11 +7393,23 @@ const App = {
 };
 
 window.onload = async () => {
+    clearInterval(bootLogRetry);
+    void writeBootLog('浏览器窗口加载完成', null, {
+        href: window.location.href,
+        dataPathReady: typeof window.NL_DATAPATH === 'string' && window.NL_DATAPATH.length > 0,
+        windowMode: new URLSearchParams(window.location.search).get('window') || 'main'
+    });
     AutoFillGuard.init();
     if (WINDOW_MODE === 'main') {
         try {
+            await Logger.init();
             await UI.init();
             await App.init();
+        } catch (error) {
+            try {
+                await Logger.startupError('主窗口启动失败', { module: 'lifecycle', action: 'startup-failed' }, error);
+            } catch (logError) { }
+            UI.revealBootView();
         } finally {
             UI.revealBootView();
         }
